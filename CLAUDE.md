@@ -77,3 +77,14 @@ follows Chip Huyen's "AI Engineering":
 
 Keep `LEARNING.md` up to date. For each phase, record the concepts covered, the decisions and
 trade-offs, what failed, and the metrics. It becomes the final public write-up.
+
+## Current state
+
+- Phase 0 plan: `docs/superpowers/plans/2026-10-25-phase-0-lab.md` (approved 2026-10-25).
+  Execute it with superpowers:executing-plans (Native), one task at a time, within the
+  author's 1-hour daily review budget.
+- Task 1 (the fault catalog and `Label` model) is written by the author. Start the next
+  session there: show the draft, explain the concepts in Portuguese, and let the author
+  write it.
+- Docker Desktop must be running before Task 6.
+- Public incident research backing the fault taxonomy: `docs/research/public-incidents.md`.
