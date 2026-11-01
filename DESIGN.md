@@ -57,10 +57,10 @@ Every incident is planted, so every incident has a known answer. Each fault has 
 | field | meaning |
 |---|---|
 | `fault_id`, `category` | e.g. `schema_drift.column_renamed` |
-| `origin_layer` | ingestion / orchestration / transformation / warehouse |
+| `origin_layer` | ingestion / orchestration / transformation / warehouse; the layer where the fix lands |
 | `symptom_layer` | where the failure surfaces; cross-layer when it differs from origin |
 | `evidence` | observable artifacts that prove the cause (log lines, DLQ rows, run results, schema diff, commit) |
-| `resolution_type` | code_fix / config_fix / data_backfill / retry_wait / human_action |
+| `resolution_types` | every action the incident needs: code_fix / config_fix / data_backfill / retry_wait / human_action |
 | `expected_fix` | reference patch or action, used to verify resolution |
 
 Rule: a fault whose cause is not recoverable from observable evidence is invalid.
@@ -132,7 +132,7 @@ A ladder. Each phase climbs one rung.
 
 - **L1 diagnosed**: correct category and origin layer, with evidence that points at the
   planted fault.
-- **L2 right action**: correct `resolution_type`, and a plausible fix (LLM judge,
+- **L2 right action**: correct `resolution_types`, and a plausible fix (LLM judge,
   calibrated against about 50 hand labels).
 - **L3 resolved**: the eval harness plays the approving human. It applies the patch in a
   sandbox and re-runs the pipeline: the failing check passes and nothing else regresses.
@@ -170,10 +170,10 @@ Each phase has explicit exit criteria. LEARNING.md records the metrics for every
    writing fault catalog v0 and the label format; Claude drafts and the author decides.
    Injector work starts after that.
    Exit criteria:
-   - 6 parameterized faults: 4 silent (schema mismatch into the DLQ, duplicating retry,
+   - 7 parameterized faults: 4 silent (schema mismatch into the DLQ, duplicating retry,
      late rows missed by the incremental filter, renamed column causing a null spike),
-     1 loud (429 or credential), 1 OOM. At least 2 of them are cross-layer cascades.
-   - About 30 labeled incidents (about 5 variations per fault), each with a dev/test
+     2 loud (429, expired credential), 1 OOM. At least 2 of them are cross-layer cascades.
+   - About 30 labeled incidents (about 4 variations per fault), each with a dev/test
      split.
    - Proven determinism: the same seed produces the same bundle.
 1. Baselines: rule-based heuristics, then a single LLM call with structured output.
