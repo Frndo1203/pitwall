@@ -21,14 +21,13 @@ follows Chip Huyen's "AI Engineering":
 
 - Before implementing any concept, explain it briefly **in Portuguese**, then ask the author
   to predict the outcome or design the approach.
-- **The author writes the core parts**:
+- **Claude writes all the code.** The author does not write code by hand.
+- **The author owns the decisions on the core parts**:
   - the agent loop, tool definitions and canonical Incident Context schema
   - retrieval, the eval harness and the LLM judge
   - the fault catalog and its label format
-- Claude reviews that code critically and does not rewrite it unless asked.
-- **Claude may scaffold boilerplate**: project setup, docker compose, the Airflow setup, the
-  dbt skeleton, mock APIs, the data generator, injector mechanics, reset/re-run, config, CI
-  and test fixtures.
+- For core parts, Claude gets the design decisions approved before writing, then walks the
+  author through the result in Portuguese.
 - Cap each day's output at what fits the author's 1-hour daily review.
 - Challenge decisions, and do not agree by default. Flag scope creep, especially any attempt
   to start Stack B early.

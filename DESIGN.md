@@ -166,8 +166,8 @@ Real-world comparison, without employer data:
 Each phase has explicit exit criteria. LEARNING.md records the metrics for every phase.
 
 0. Stack A lab, fault injector and labeled incident store. Deterministic reset and
-   re-run. The re-run machinery also serves L3 later. The first step is the author
-   writing fault catalog v0 and the label format; Claude drafts and the author decides.
+   re-run. The re-run machinery also serves L3 later. The first step is fault catalog v0
+   and the label format; Claude drafts and the author decides.
    Injector work starts after that.
    Exit criteria:
    - 7 parameterized faults: 4 silent (schema mismatch into the DLQ, duplicating retry,
@@ -193,15 +193,12 @@ Phase 2) around weeks 4 to 6, an estimate recalibrated at the end of each phase.
 
 ## Who builds what
 
-- **Author writes**:
+- **Author decides** the design of the core parts:
   - the agent loop, tool definitions and canonical schema
   - retrieval, the eval harness and the LLM judge
   - the fault catalog and its label format (the ground truth)
-- **Claude scaffolds**:
-  - compose, Airflow and the dbt skeleton
-  - the mock APIs, data generator and injector mechanics
-  - reset/re-run, fixtures and CI
-- **Claude reviews** everything the author writes.
+- **Claude writes** all the code, core parts included, after those decisions are approved.
+- **Author reviews** everything through a walkthrough and must be able to explain it.
 
 ## Constraints
 
