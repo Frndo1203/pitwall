@@ -222,7 +222,7 @@ def test_ci_scans_every_branch(repo: Path) -> None:
     shutil.copytree(REPO / ".githooks", repo / ".githooks")
 
     def scan() -> int:
-        return subprocess.run(["sh", "-ec", steps[-1]["run"]], cwd=repo, capture_output=True).returncode
+        return subprocess.run(["bash", "-ec", steps[-1]["run"]], cwd=repo, capture_output=True).returncode
 
     assert scan() == 0
     ok(repo, "switch", "-c", "side")
