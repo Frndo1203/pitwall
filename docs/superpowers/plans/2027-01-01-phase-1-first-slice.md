@@ -252,6 +252,8 @@ Found in the review of Block 4, for this block:
 - For the same reason, `rebuild_day` must delete the day from `fct_invoices` before it builds.
 - `replay` uses `contracts.py` only. A conversion written in `extract.py` does not reach the queued rows. Say so
   in the Fixer's tool description.
+- A day without rows in `raw._received` is red. `run_day` refuses it, but `build` alone does not look.
+- `source_systems/` says what was planted, in `config/source_behavior.json`. Never mount it.
 - The sandbox image holds only Acme's dependencies, and mounts only `acme/`, `landing/` and the warehouse. Today
   Acme's code can import `pitwall_lab`.
 

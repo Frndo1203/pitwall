@@ -97,6 +97,27 @@ def test_a_value_of_another_type_is_refused(landing: Path, change: dict, error: 
         run_load(landing)
 
 
+def test_a_whole_number_fits_a_column_of_decimals(landing: Path) -> None:
+    for rate in (10.5, 10):
+        invoices(landing, [GOOD | {"rate": rate}], [])
+        run_load(landing)
+    assert query(landing, "select rate from raw.billing__invoices") == [(10.0,)]
+
+
+@pytest.mark.parametrize("rates", [(10, 10.5), (10.5, 10)], ids=["whole first", "decimal first"])
+def test_the_order_of_the_rows_does_not_choose_the_type(landing: Path, rates: tuple) -> None:
+    invoices(landing, [GOOD | {"id": f"inv_{i}", "rate": rate} for i, rate in enumerate(rates)], [])
+    run_load(landing)
+    assert query(landing, "select rate from raw.billing__invoices order by id") == [(rate,) for rate in rates]
+
+
+def test_a_column_name_in_another_case_is_the_same_column(landing: Path) -> None:
+    for name in ("note", "Note"):
+        invoices(landing, [GOOD | {name: name}], [])
+        run_load(landing)
+    assert query(landing, "select note from raw.billing__invoices") == [("Note",)]
+
+
 def test_a_failed_load_changes_nothing(landing: Path) -> None:
     invoices(landing, [GOOD], [])
     run_load(landing)

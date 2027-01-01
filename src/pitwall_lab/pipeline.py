@@ -10,23 +10,26 @@ A lab is one folder:
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from threading import Thread
 from time import sleep
 
+import duckdb
 import uvicorn
 
 from pitwall_lab.generator import simulate
 from pitwall_lab.mock_api import create_app
 
 ACME = Path(__file__).parents[2] / "acme"
+LEFTOVERS = ("__pycache__", ".DS_Store", ".venv", ".user.yml", "target", "logs")  # of a run by hand
 TOKENS = {"billing": "billing-token", "crm": "crm-token"}
 TASK_SECONDS = 120
 ENTITIES = [("billing", "invoices"), ("billing", "customers"), ("crm", "accounts")]
@@ -39,7 +42,7 @@ class DayResult:
 
 
 def create_lab(work_dir: Path, seed: int, days: int, start: date) -> None:
-    shutil.copytree(ACME, work_dir / "acme", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ACME, work_dir / "acme", ignore=shutil.ignore_patterns(*LEFTOVERS))
     source_systems = work_dir / "source_systems"
     simulate(seed, days, start).write(source_systems)
     (source_systems / "config").mkdir()
@@ -87,15 +90,26 @@ def build(work_dir: Path, ds: date) -> set[str]:
     # A unique_id is `<type>.<project>.<name>`.
     nodes = json.loads(results.read_text())["results"]
     status = {node["unique_id"].split(".")[2]: node["status"] for node in nodes}
-    failed = {name for name, result in status.items() if result in ("error", "fail")}
-    # If a model is gone, dbt drops the checks that read it and still exits 0.
-    checks = {path.stem for path in (work_dir / "acme" / "dbt" / "tests").glob("*.sql")}
-    return failed | (checks - status.keys()) or stopped
+    failed = {name for name, result in status.items() if result in ("error", "fail", "warn")}
+    # dbt still exits 0 when a model or a check is gone. The original says what has to run.
+    expected = {path.stem for folder in ("models", "tests") for path in (ACME / "dbt" / folder).glob("*.sql")}
+    return failed | (expected - status.keys()) or stopped
 
 
 def _load(work_dir: Path, ds: date) -> set[str]:
     args = ["--ds", str(ds), "--landing", "landing", "--warehouse", "warehouse.duckdb"]
-    return _run(work_dir, ds, "load", ["acme_ingestion.load", *args])
+    failed = _run(work_dir, ds, "load", ["acme_ingestion.load", *args])
+    return failed or (set() if _is_loaded(work_dir, ds) else {"load"})
+
+
+def _is_loaded(work_dir: Path, ds: date) -> bool:
+    """The dbt check compares counts, so it says nothing about a day without them."""
+    try:
+        with duckdb.connect(work_dir / "warehouse.duckdb", read_only=True) as con:
+            counted = con.execute("select source, entity from raw._received where ds = ?", [ds]).fetchall()
+    except duckdb.Error:  # no warehouse or no table yet
+        return False
+    return set(counted) >= set(ENTITIES)
 
 
 def _run(
@@ -110,21 +124,26 @@ def _run(
         "PYTHONPATH": str(work_dir.resolve() / "acme" / "ingestion"),
         "PYTHONDONTWRITEBYTECODE": "1",
         "TZ": "UTC",
+        "NO_PROXY": "127.0.0.1",  # the mock API; on macOS, the proxy can also come from the system settings
     }
-    with log.open("w") as output:
+    with (
+        log.open("w") as output,
+        subprocess.Popen(
+            [sys.executable, "-m", *module],
+            cwd=work_dir,
+            env=clean_env | (env or {}),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as process,
+    ):
         try:
-            subprocess.run(
-                [sys.executable, "-m", *module],
-                cwd=work_dir,
-                env=clean_env | (env or {}),
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                timeout=TASK_SECONDS,
-                check=True,
-            )
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return set() if process.wait(TASK_SECONDS) == 0 else {task}
+        except subprocess.TimeoutExpired:
             return {task}
-    return set()
+        finally:  # the task's own children too
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
 
 
 @contextmanager

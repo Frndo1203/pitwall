@@ -4,10 +4,12 @@ import json
 import shutil
 from datetime import date
 from pathlib import Path
+from time import sleep
 
 import duckdb
 import pytest
 
+from pitwall_lab import pipeline
 from pitwall_lab.pipeline import DayResult, build, create_lab, ingest, replay, run_day
 
 WEEK = [date(2026, 1, day) for day in range(1, 8)]
@@ -155,13 +157,52 @@ def test_a_broken_model_is_reported(lab: Path, broken: str, failed: str) -> None
 def test_a_check_that_did_not_run_is_a_failure(lab: Path) -> None:
     """Without the model, dbt drops the check that reads it and still exits 0."""
     (lab / "acme/dbt/models/fct_invoices.sql").unlink()
+    assert build(lab, WEEK[-1]) == CHECK | {"fct_invoices"}
+
+
+@pytest.mark.parametrize("change", ["warn", "delete"])
+def test_a_weaker_check_is_a_failure(lab: Path, change: str) -> None:
+    sql(lab, "delete from analytics.fct_invoices where ds = '2026-01-03'")
+    check = lab / "acme/dbt/tests/assert_invoices_complete.sql"
+    if change == "warn":
+        check.write_text("{{ config(severity='warn') }}\n" + check.read_text())
+    else:
+        check.unlink()
     assert build(lab, WEEK[-1]) == CHECK
+
+
+def test_dbt_that_stops_after_it_wrote_results_is_a_failure(lab: Path, monkeypatch) -> None:
+    def run(work_dir: Path, ds: date, task: str, *_) -> set[str]:
+        nodes = [f"model.acme.{name}" for name in ("stg_accounts", "stg_customers", "stg_invoices", "fct_invoices")]
+        results = [{"unique_id": node, "status": "success"} for node in [*nodes, "test.acme.assert_invoices_complete"]]
+        (work_dir / "dbt_target/run_results.json").write_text(json.dumps({"results": results}))
+        return {task}
+
+    monkeypatch.setattr(pipeline, "_run", run)
+    assert build(lab, WEEK[-1]) == {"dbt_build"}
+
+
+def test_a_load_that_did_nothing_is_a_failure(lab: Path) -> None:
+    """Without the day's counts, the dbt check has nothing to compare and passes."""
+    (lab / "acme/ingestion/acme_ingestion/load.py").write_text("print('done')\n")
+    assert run_day(lab, DAY_8) == DayResult(ok=False, failed={"load"})
 
 
 def test_a_task_that_never_ends_is_a_failure(lab: Path, monkeypatch) -> None:
     monkeypatch.setattr("pitwall_lab.pipeline.TASK_SECONDS", 3)
     (lab / "acme/ingestion/acme_ingestion/load.py").write_text("while True: pass\n")
     assert ingest(lab, DAY_8) == {"load"}
+
+
+def test_a_stopped_task_leaves_no_process_behind(lab: Path, monkeypatch) -> None:
+    monkeypatch.setattr("pitwall_lab.pipeline.TASK_SECONDS", 2)
+    child = "import time; time.sleep(4); open('late', 'w')"
+    (lab / "acme/ingestion/acme_ingestion/load.py").write_text(
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}])\n"
+    )
+    assert ingest(lab, DAY_8) == {"load"}
+    sleep(4)
+    assert not (lab / "late").exists()
 
 
 def test_results_of_an_older_run_are_not_reported(lab: Path) -> None:
@@ -175,10 +216,22 @@ def test_acme_sees_no_other_environment_variable(lab: Path, monkeypatch) -> None
     monkeypatch.setenv("SOME_SECRET", "do-not-pass-me")
     load = lab / "acme/ingestion/acme_ingestion/load.py"
     load.write_text("import os\nprint(dict(os.environ))\n")
-    assert ingest(lab, DAY_8) == set()
+    ingest(lab, DAY_8)
     log = (lab / "logs/2026-01-08/load.log").read_text()
     assert "PATH" in log and "do-not-pass-me" not in log
     assert "'TZ': 'UTC'" in log  # a day must not depend on where the computer is
+
+
+def test_files_left_on_the_computer_stay_out_of_the_lab(tmp_path: Path, monkeypatch) -> None:
+    original = Path(shutil.copytree(pipeline.ACME, tmp_path / "acme"))
+    left = [".DS_Store", "dbt/target/run_results.json", "dbt/logs/dbt.log", "ingestion/.venv/pyvenv.cfg", "dbt/.user.yml"]
+    for name in left:
+        (original / name).parent.mkdir(exist_ok=True)
+        (original / name).write_text("left")
+    monkeypatch.setattr(pipeline, "ACME", original)
+    create_lab(tmp_path / "lab", seed=1, days=1, start=WEEK[0])
+    assert (tmp_path / "lab/acme/dbt/dbt_project.yml").exists()
+    assert [name for name in left if (tmp_path / "lab/acme" / name).exists()] == []
 
 
 def test_the_run_leaves_acmes_code_untouched(clean_week) -> None:

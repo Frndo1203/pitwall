@@ -1,5 +1,6 @@
 """An incident is six clean days, then a day that fails in exactly the expected way."""
 
+import json
 import shutil
 import subprocess
 from datetime import date
@@ -10,6 +11,7 @@ import pytest
 
 from pitwall_lab import incident
 from pitwall_lab.incident import FaultSpec, InvalidIncident, create, prepare, run_failure_day
+from pitwall_lab.injector import schema_mismatch_dlq
 from pitwall_lab.label import load_catalog
 from pitwall_lab.pipeline import DayResult
 
@@ -63,8 +65,12 @@ def test_create_runs_the_whole_incident(tmp_path: Path, monkeypatch) -> None:
         return DayResult(ok=not planted, failed=CHECK if planted else set())
 
     monkeypatch.setattr(incident, "run_day", run_day)
+    monkeypatch.setattr(schema_mismatch_dlq, "took_effect", lambda *_: True)
     assert create(spec(DEV[0]), tmp_path / "lab") == date(2026, 1, 8)
     assert days == [date(2026, 1, day) for day in range(2, 9)]
+    behavior = json.loads((tmp_path / "lab/source_systems/config/source_behavior.json").read_text())
+    assert behavior["field_types"][0]["effective_from"] == "2026-01-08"  # older days stay as they were
+    assert (tmp_path / "lab/source_systems/sources/billing/invoices/2026-01-09.jsonl").exists()  # for the gate
 
 
 def test_a_change_that_does_nothing_is_not_an_incident(lab: Path) -> None:
@@ -79,6 +85,23 @@ def test_another_failure_is_not_this_incident(lab: Path) -> None:
     (lab / "source_systems/sources/crm/accounts").rename(lab / "gone")
     with pytest.raises(InvalidIncident, match="extract_crm_accounts"):
         run_failure_day(spec(DEV[0]), lab)
+
+
+def test_the_right_check_with_another_cause_is_not_this_incident(lab: Path) -> None:
+    same = spec({"source": "billing", "entity": "invoices", "field": "currency", "new_type": "string"})
+    incident.plant(same, lab)
+    with duckdb.connect(lab / "warehouse.duckdb") as con:
+        con.execute("delete from raw._received where ds = '2026-01-04' and entity = 'invoices'")
+    with pytest.raises(InvalidIncident, match="not because of the change"):
+        run_failure_day(same, lab)
+
+
+def test_the_expected_failure_next_to_another_is_refused(tmp_path: Path, monkeypatch) -> None:
+    failed = CHECK | {"stg_accounts"}
+    monkeypatch.setattr(incident, "run_day", lambda *_: DayResult(ok=False, failed=failed))
+    monkeypatch.setattr(schema_mismatch_dlq, "took_effect", lambda *_: True)
+    with pytest.raises(InvalidIncident, match="stg_accounts"):
+        run_failure_day(spec(DEV[0]), tmp_path)
 
 
 def test_a_week_that_is_not_clean_is_refused(tmp_path: Path, monkeypatch) -> None:
@@ -101,6 +124,7 @@ def test_acmes_code_has_its_own_history(clean_lab: Path) -> None:
     assert Path(git("rev-parse", "--show-toplevel")).samefile(clean_lab / "acme")
     assert git("branch", "--show-current") == "main"
     assert git("status", "--porcelain") == ""  # six days ran and left nothing behind
+    assert len(set(git("log", "--format=%at %ct").split())) == 1  # the commit date is fixed too
     assert git("log", "--format=%an <%ae> %as %s") == (
         "Acme Data <data@acme.example> 2026-01-01 Daily pipeline"
     )
@@ -110,6 +134,7 @@ def test_the_same_code_gives_the_same_commit(tmp_path: Path) -> None:
     def commit(name: str) -> str:
         shutil.copytree(Path(__file__).parents[1] / "acme" / "dbt", tmp_path / name)
         incident.start_history(tmp_path / name)
-        return (tmp_path / name / ".git/refs/heads/main").read_text()
+        args = ["git", "rev-parse", "HEAD"]
+        return subprocess.run(args, cwd=tmp_path / name, capture_output=True, text=True, check=True).stdout
 
     assert commit("first") == commit("second")

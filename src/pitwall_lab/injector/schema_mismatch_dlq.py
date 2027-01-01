@@ -4,6 +4,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+import duckdb
+
 
 def apply(work_dir: Path, params: dict[str, str], ds: date) -> None:
     change = {name: params[name] for name in ("source", "entity", "field")}
@@ -14,3 +16,11 @@ def apply(work_dir: Path, params: dict[str, str], ds: date) -> None:
 
 def expected_failure(params: dict[str, str]) -> set[str]:
     return {"assert_invoices_complete"}
+
+
+def took_effect(work_dir: Path, params: dict[str, str], ds: date) -> bool:
+    """The day's queue holds rows that were refused because of this field."""
+    query = "select error from raw._dlq where source = ? and entity = ? and ds = ?"
+    with duckdb.connect(work_dir / "warehouse.duckdb", read_only=True) as con:
+        errors = con.execute(query, [params["source"], params["entity"], ds]).fetchall()
+    return any(error.startswith(f"{params['field']}:") for (error,) in errors)

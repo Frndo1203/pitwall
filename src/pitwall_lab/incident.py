@@ -58,10 +58,13 @@ def plant(spec: FaultSpec, work_dir: Path) -> None:
 
 
 def run_failure_day(spec: FaultSpec, work_dir: Path) -> None:
-    expected = TEMPLATES[spec.template].expected_failure(spec.params)
+    fault = TEMPLATES[spec.template]
+    expected = fault.expected_failure(spec.params)
     failed = run_day(work_dir, FAILURE_DAY).failed
     if failed != expected:
         raise InvalidIncident(f"expected {_names(expected)} to fail, but {_names(failed)} failed")
+    if not fault.took_effect(work_dir, spec.params, FAILURE_DAY):
+        raise InvalidIncident(f"{_names(failed)} failed, but not because of the change")
 
 
 def start_history(folder: Path) -> None:
@@ -72,7 +75,7 @@ def start_history(folder: Path) -> None:
     # No settings or hooks of this computer, which could change the commit or refuse it.
     env |= {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
     for args in (
-        ["init", "--quiet", "--template=", "--initial-branch=main"],
+        ["init", "--quiet", "--template=", "--initial-branch=main", "--object-format=sha1"],
         ["add", "--all"],
         ["commit", "--quiet", "--message", "Daily pipeline"],
     ):
