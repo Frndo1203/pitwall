@@ -143,14 +143,16 @@ examples/threads/       # scripted threads
 `acme/ingestion/acme_ingestion/{http_client,contracts,extract}.py`, `tests/test_mock_api.py`,
 `tests/acme/test_extract.py`
 
-To settle when this block starts: the generator writes all days at once, so the API must not serve days
-that have not happened yet, or the received count of a day would include later rows. Two invoices can share
-an `updated_at`, so the cursor also needs `id`.
+Settled when this block started: the generator writes all days at once, so Acme asks for one day, with
+`updated_since` and `updated_until`. Without the end, the received count of a day would include later rows.
+Two invoices can share an `updated_at`, so the cursor is the `id` of the last row sent. Both landing files
+of a day are always written, even when empty. Packages: `httpx2`, the continuation of `httpx` that FastAPI's
+test client asks for.
 
 **Interfaces:**
 - Consumes: the files of Block 2.
 - Produces:
-  - `create_app(data_dir: Path) -> FastAPI` with `GET /{source}/{entity}?updated_since=&cursor=&limit=`
+  - `create_app(data_dir: Path) -> FastAPI` with `GET /{source}/{entity}?updated_since=&updated_until=&cursor=&limit=`
     returning `{"data": [...], "next_cursor": str | None}`, and bearer-token auth. It reads field
     changes from `config/source_behavior.json`, worded like a vendor's configuration, and logs the
     rows it served per entity and day to `served_counts.json`, which only the gate reads.
@@ -159,11 +161,11 @@ an `updated_at`, so the cursor also needs `id`.
     `_error` field. It logs `extracted=<n> dlq=<m>` and exits 0 when rows go to the DLQ.
   - `http_client.py` writes the received-row count to `_received/<source>/<entity>/ds=<ds>.json`.
 
-- [ ] **Step 1:** Write failing tests: `test_pagination_covers_all_rows`, `test_bad_token_401`,
+- [x] **Step 1:** Write failing tests: `test_pagination_covers_all_rows`, `test_bad_token_401`,
   `test_field_type_change_applied`, `test_contract_violation_goes_to_dlq_and_exits_zero`,
   `test_received_count_includes_dlq_rows`, `test_rerun_of_a_day_does_not_duplicate`.
-- [ ] **Step 2:** Implement. Tests call the API in process, without a port.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: mock billing API and Acme ingestion`.
+- [x] **Step 2:** Implement. Tests call the API in process, without a port.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: mock billing API and Acme ingestion`.
 
 The last test holds for a successful re-run. The weakness behind `retry_duplicate` belongs to Phase 3.
 
