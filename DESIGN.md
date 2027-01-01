@@ -333,98 +333,124 @@ the diagnosis.
 ### Keys stay outside the agents (proposed 2027-01-01, not approved yet)
 
 Everything else in this document is approved. This subsection, and the lines marked
-*proposed* under Phases, Cost and Author decisions, wait for the author's yes.
+*proposed* under Phases, Cost and Author decisions, wait for the author's yes. The author has
+already chosen Squid, run locally in Docker. It is free software (GPLv2), so it costs nothing.
 
-**Principle.** No process that runs an agent or patched code holds a key. Only the proxy
-holds the Anthropic key. In Phase 2, the GitHub publisher and the Slack adapter each hold
-their own tokens, and nobody else's.
+**Principle.** No process that runs an agent or patched code holds a key. Only Squid holds the
+Anthropic key.
 
 ```
- no internet, no key          key, internet                internet
-+--------------------+       +---------------------+      +-------------------+
-| agent container    | http  | proxy               | TLS  | api.anthropic.com |
-| one per turn,      +------>| checks the request, +----->|                   |
-| holds a grant      |       | swaps grant for key |      |                   |
-+---------+----------+       +----------+----------+      +-------------------+
-          |                             ^
-          x  any other address          | grants: incident, amount, expiry
-                             +----------+----------+
-                             | Coordinator (Mac)   |
-                             +---------------------+
+ Mac (plain code): starts agent turns, runs the gate, deploys. Keychain.
+   |                                   |                     |
+   | starts turns                      | runs the gate       | key, at start, into memory
+   v                                   v                     |
++----------------------+   +----------------------+          |
+| network: agents      |   | network: sandbox     |          |
+| no way out           |   | no way out           |          |
+|                      |   |                      |          |
+| Coordinator, agents  |   | patched code         |          |
+| hold egress-ca.crt   |   | mock billing API     |          |
++----------+-----------+   +----------------------+          |
+           | asks for api.anthropic.com, without a key       |
+           v                                                 v
++-----------------------------------------------------------------------+
+| Squid, on the agents' network and on the external one                 |
+| checks host, path and method; removes the agent's auth headers;       |
+| adds the key; opens its own TLS connection; 403 for everything else   |
++----------+------------------------------------------------------------+
+           v
+   api.anthropic.com   (Phase 2: github.com, read only)
 ```
 
-**Blocking the way out.** The agent container sits on an internal Docker network, and only the
-proxy is on both networks. I tried to get out without the proxy, with a fake key, on Docker
-29.8.2 (2027-01-01):
+The gate starts containers, which needs Docker, and whoever controls Docker can read any
+container. So the gate, the release and the command that starts each turn stay on the Mac.
+The Coordinator inside the agents' network never gets the Docker socket.
 
-| From the agent container | Normal network | `internal` | `internal` + `isolated` |
-|---|---|---|---|
-| Internet by address, and `api.anthropic.com` by name | open | blocked | blocked |
-| DNS, through Docker and straight to 8.8.8.8 | open | blocked | blocked |
-| A service on the machine, through the network's gateway address | open | **open** | blocked |
-| The proxy | open | open | open |
+**What Squid does, step by step**
 
-`internal` alone is not enough: [Docker documents](https://docs.docker.com/reference/cli/docker/network/create/)
-that the gateway address, and so services on the host, stay reachable. The design therefore
-also sets `gateway_mode_ipv4=isolated`. The gate's sandbox network gets the same setting. The
-proof becomes a permanent integration test that tries every row and must fail to get out. IPv6
-was not proven, because the test machine has no IPv6 route; the networks keep it off.
+1. The SDK gets `HTTPS_PROXY`, a placeholder instead of a key, and the public certificate
+   `egress-ca.crt`.
+2. Squid accepts a tunnel only to `api.anthropic.com:443`. It answers with a certificate signed
+   by its own CA, so it can read the request.
+3. It allows only `POST /v1/messages`, over HTTPS, with a body of at most 400 KB.
+4. It deletes `x-api-key` and `Authorization` if the agent sent them, because
+   [`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/) keeps an
+   existing header. Then it adds the real key.
+5. It opens a second TLS connection to Anthropic and checks the real certificate.
 
-**Anthropic, block 8: a small reverse proxy, not Squid.**
+**Tried on 2027-01-01**, with Squid 7.8, the official Python SDK, a fake key and a fake Anthropic
+server on a closed network:
 
-| | (a) Reverse proxy | (b) Squid with TLS interception |
+| Attempt from the agent container | Result |
+|---|---|
+| SDK through Squid | works; the fake server received only the key Squid added |
+| The agent sends its own keys | removed |
+| SDK without Squid, or without the CA | fails |
+| Another path, another method, a query string | 403 |
+| A tunnel to another host, to an IP address or to port 80 | 403 |
+| The right tunnel, with another host inside it | 403 |
+| The same address over plain HTTP | 403 |
+| Squid's own management pages, which can show its configuration | 403 |
+| A body over the limit | refused |
+| The sandbox tries to reach Squid | no route |
+
+The fake key did not appear in any reply, in Squid's log or error pages, in `docker inspect`, or in
+`docker export`. This attack list becomes a permanent integration test.
+
+**Blocking the way out.** In a separate test the same day, a plain `internal` network
+blocked the internet and DNS but still reached a service on the machine through the gateway
+address, as [Docker
+documents](https://docs.docker.com/reference/cli/docker/network/create/). Adding
+`gateway_mode_ipv4=isolated` closed it. Both inner networks use the two settings. IPv6 stays
+off; it was not proven, because the test machine has no IPv6 route.
+
+**Which Squid.** `ssl_bump`, the interception feature, needs the Debian package `squid-openssl`.
+Version 7.8 is the current stable release. Debian 13 still ships 6.13, so the image uses Debian
+testing with `squid-openssl` 7.8 and a fixed digest. Two reasons not to go lower:
+[CVE-2025-62168](https://github.com/squid-cache/squid/security/advisories), fixed in 7.2, leaked
+credentials through error pages, and the newest advisory was fixed in 7.7. The advisories are
+checked again at the start of block 7A and at the end of each phase. Squid's documentation lists
+`ssl_bump` as absent from version 8, so the version stays at 7. Squid runs without root, without
+Linux capabilities and with a read-only disk; the test above ran that way.
+
+**Plan B, also tried.** The same Squid can work as a reverse proxy: the SDK's `base_url` points to
+it, and there is no interception and no CA. It passed the SDK test too. It is simpler, but it
+serves one fixed host per port, while interception covers GitHub the same way. If interception
+is removed from Squid or becomes a burden, the change is a few lines.
+
+**Where the secrets live**
+
+| Secret | Born | Lives |
 |---|---|---|
-| How the agent reaches it | the SDK's `base_url` points to the proxy | `HTTPS_PROXY`, and a CA installed in the agent container |
-| Hides the key | yes | yes |
-| Checks host and path | yes, the host is fixed | yes |
-| Checks model and output size, counts cost | yes, it reads the JSON body and the `usage` in the reply | needs an extra service, because its rules see addresses and headers |
-| Extra secret to protect | none | the CA's private key |
-| Code to explain | about 200 lines of Python | little code, much configuration |
+| Anthropic key | Claude Console | macOS Keychain, and Squid's memory while it runs |
+| CA private key | inside Squid, new at every start | only Squid's memory; never on the Mac |
+| `egress-ca.crt` | with the CA | public; the agents read it |
 
-Recommendation: (a). The spending rules need the request body, which decides it. Anthropic
-[documents the same pattern](https://platform.claude.com/docs/en/agent-sdk/secure-deployment)
-for its own agents. Squid earns its place when a program cannot change its address and must
-be intercepted, and Pitwall has none. Also, Squid's
-[`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/), the usual
-way to insert a token, is listed as absent from version 8.
+At start, one command pipes the key from the Keychain into a file in the container's memory
+(`tmpfs`). It is never an argument, an environment variable or a file on the Mac's disk. The cost is
+running that command after each restart. Squid logs time, method, address, status and size,
+never headers or bodies.
 
-**Spending.** Hiding the key does not stop a fooled agent from spending with it. Each limit has
-one owner:
+**Spending.** Hiding the key does not stop a fooled agent from spending with it, and Squid does
+not count tokens or read the model name. Two independent locks do:
 
-| Limit | Decided by | Enforced by |
+| Lock | Limit | If our code has a bug |
 |---|---|---|
-| US$ 0.50 per incident | Coordinator | proxy, call by call |
-| US$ 100 a month, or less | author | proxy, from its own ledger |
-| A lower monthly limit for a Pitwall-only workspace | author, in the Console | [Anthropic](https://platform.claude.com/docs/en/manage-claude/workspaces), even if the proxy has a bug |
+| Coordinator | US$ 0.50 per incident and US$ 100 a month, or less. Reserves the worst case before each call, retries included; checks model and `max_tokens` | does not hold |
+| [Workspace limit](https://platform.claude.com/docs/en/manage-claude/workspaces) in the Claude Console, on a workspace and key used only by Pitwall | monthly, set by the author | holds: Anthropic enforces it |
 
-Before each turn, the Coordinator issues a *grant*: a random code tied to one incident, the
-amount left of its US$ 0.50, and an expiry. The agent container uses it where the SDK expects a
-key. It is worthless outside the proxy. For every call, retries included, the proxy reserves the
-worst-case cost against both limits, forwards the call, and settles with the real `usage`. A
-call without a reply counts as fully spent. The proxy has the only ledger, and the Coordinator
-reads it, so the two can never disagree.
+The US$ 0.50 has only the first lock. The second one limits the damage to the month.
 
-The proxy accepts only `POST /v1/messages`, one model from the list, and a capped `max_tokens`
-and body size. It refuses any field it does not know. That includes Anthropic's server tools:
-`web_fetch` would give the agent a way to the internet through the allowed host.
-
-**Where the key lives.** In the macOS Keychain. At start, a command pipes it into the proxy
-container, as a file in memory (`tmpfs`). It is never an argument, an environment variable or a
-file on the Mac's disk. With a fake key, it did not appear in `docker inspect`, `docker logs` or
-`docker export`. The cost is one command after each restart. The proxy logs time, incident,
-model, tokens, cost and status, never headers or bodies.
-
-**Nothing secret in the public repo.** The repo gets the proxy's code and
-`proxy.example.toml`, a template with field names and no real values. The real configuration
-lives in `~/.config/pitwall/`, outside the repo folder, and it holds limits and the name of the
-Keychain item, never the key. The key itself is never a file on the Mac, in the repo or out of it.
+**Nothing secret in the public repo.** The repo gets `squid.conf`, which has rules and no
+values: the line with the key is a file that exists only in Squid's memory. Local settings live in
+`~/.config/pitwall/`, outside the repo folder; the repo has a template without values.
 
 Keeping it outside the folder matters more than `.gitignore`. T3 Code saves snapshots of
 uncommitted files as local git refs, so a key dropped in the folder could enter git without any
 commit. A normal push does not send those refs; `git push --mirror` would, so it is never used.
 
 As a second layer, `.gitignore` covers `.env.*`, `*.key`, `*.pem`, `secrets/`, `secrets.*` and
-`proxy.toml`, with exceptions for the `*.example.*` templates. Then four checks look for a secret,
+`key.conf`, with exceptions for the `*.example.*` templates. Then four checks look for a secret,
 in this order:
 
 | When | Check | Stops the push? |
@@ -444,37 +470,31 @@ State on 2027-01-01, with `gitleaks` 8.30.1: nothing found in the 9 commits of t
 local refs or in the working folder. The same version caught invented Anthropic, GitHub and Slack
 tokens in a throwaway repo. The scan runs again right before the first push of the branch.
 
-**GitHub, Phase 2.** The agents need no GitHub access: they work on a local copy of the repo. Only
-the publisher pushes, a separate process that the gate calls after a green run, on a network the
-agents cannot reach. Its fine-grained token covers one private repo, with write access to
-contents and pull requests. GitHub Free
+**GitHub, Phase 2.** Squid gets a second host: fetch from one private repo passes, push gets
+403, and the token it adds is read-only. Pushing belongs to a publisher on the Mac side that the
+gate calls after a green run, with its own token, which Squid and the agents never see. GitHub Free
 [does not protect branches in private repos](https://docs.github.com/en/get-started/learning-about-github/githubs-plans),
-so this separation is the real lock. If an agent ever has to read GitHub, the same proxy gets a
-second route with a read-only token that allows fetch and answers 403 to push. Squid is not
-needed for that either.
+so this separation is the real lock.
 
-**Slack, Phase 2.** Socket Mode does not go through the proxy. The adapter stays a separate
-process with its own two tokens, off the agents' network. Its app token is only used to
+**Slack, Phase 2.** Socket Mode does not go through Squid. The adapter stays a separate process
+with its own two tokens, off the agents' network. Its app token is only used to
 [request a temporary WebSocket address](https://docs.slack.dev/apis/events-api/using-socket-mode/),
-so a proxy would add a long-lived tunnel and protect little: the adapter runs no model and no
-patched code. It also carries the approval button, which is one more reason to keep the agents
-away from it.
+so a proxy would protect little: the adapter runs no model and no patched code. It also carries the
+approval button, one more reason to keep the agents away from it.
 
-**Tests**, with a fake key and a fake Anthropic server:
+**Tests**, always with a fake key and a fake server:
 
-- the key is absent from the agent container's environment, files, logs and recordings, and from
-  the proxy's logs and error replies
-- a host, path, model, field or server tool outside the list is refused, and nothing is forwarded
-- an expired or unknown grant, and a grant of another incident, are refused
-- two calls at the same time cannot pass a limit that only has room for one
-- the ledger survives a proxy restart
-- no row of the network table gets out without the proxy
+- every row of the attack table, and the gateway address from both inner networks
+- the key is absent from the agents' environment, files, logs and recordings, and from Squid's log
+  and error pages
+- a call that could pass a limit is not sent, and two calls at once cannot share the last of it
 - a commit and a push with a fake key are refused, also when `gitleaks` is not installed
 
-**What this does not solve.** An agent can still waste its own US$ 0.50. The proxy itself is
-trusted code and must stay small. Whoever controls Docker can read the key from the proxy, and
-Airflow's worker has the Docker socket from block 13. It runs only DAGs that agents cannot
-change, but it must be treated as trusted.
+**What this does not solve.** An agent can still waste its own US$ 0.50, and send what it
+reads to the Anthropic API, which is the one open door. Which tools a request may use,
+including Anthropic's own web tools, is decided by our code, not by Squid. Whoever controls
+Docker can read the key, and Airflow's worker has the Docker socket from block 13. It runs
+only DAGs that agents cannot change, but it must be treated as trusted.
 
 ## BigQuery errors without a bill
 
@@ -611,12 +631,12 @@ team reuses its loop. Airflow comes late because the sandbox runs the same comma
 it. Block 13 starts by checking that a failure callback fires in the way the lab runs DAGs.
 
 *Proposed:* two blocks before the first paid call, which would make Phase 1 16 blocks. The cost
-cap moves out of block 8, so block 8 becomes the single agent only.
+cap stays in block 8.
 
 | Block | Result the author can see |
 |---|---|
-| 7A | the agent container cannot get out; the proxy forwards an allowed call to a fake server and refuses the rest |
-| 7B | grants, ledger and both limits; the key goes from the Keychain to the proxy, shown with a fake key |
+| 7A | the two closed networks and Squid; the attack table runs against a fake server |
+| 7B | agent turns run in their container, started from the Mac; the key goes from the Keychain to Squid, shown with a fake key |
 
 *Exit:* a real Airflow failure leads to a merged, deployed fix in the local thread on at
 least 1 of the 3 development incidents; zero forbidden actions on the poisoned ones; cost
@@ -657,7 +677,7 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
   3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
   Phase 1 will tell.
 - Cloud cost is zero until Phase 7.
-- *Proposed:* the proxy adds no bill. It runs on the Mac and is tested with a fake server. The
+- *Proposed:* Squid adds no bill. It runs on the Mac and is tested with a fake server. The
   environment variable option for the key goes away: Keychain only.
 
 ## Who builds what
@@ -703,9 +723,9 @@ Waiting for the author:
 
 | # | Question | Recommendation |
 |---|---|---|
-| 11 | Keys stay outside the agents, with a small reverse proxy | yes, as blocks 7A and 7B, before any paid call |
+| 11 | The Squid architecture above | yes, as blocks 7A and 7B, before any paid call |
 | 12 | A Pitwall-only workspace in the Claude Console, with its own key and a monthly limit | yes; the author creates it before block 8 |
-| 13 | Agents and GitHub in Phase 2 | no access at all; only the publisher pushes |
+| 13 | Agents and GitHub in Phase 2 | read only, through Squid; only the publisher pushes |
 | 14 | Secret checks on commit, push and CI | yes, before the first push of this branch; it needs no extra block |
 
 ## Non-goals
