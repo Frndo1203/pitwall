@@ -76,25 +76,30 @@ def read_rows(folder: Path) -> list[dict[str, Any]]:
 
 
 def _columns(source: str, entity: str, rows: list[dict[str, Any]]) -> dict[str, str]:
-    """The contract's fields, then any other field the source sent, with the type of its first value."""
-    columns = {name: COLUMN_TYPES[kind] for name, kind in CONTRACTS[source, entity].items()}
+    """The contract's fields, then any other field the source sent, with the type of its values."""
+    contract = {name: COLUMN_TYPES[kind] for name, kind in CONTRACTS[source, entity].items()}
+    columns = dict(contract)
     for row in rows:
         for name, value in row.items():
-            if value is not None:
-                columns.setdefault(name, COLUMN_TYPES[type(value)])
+            if value is None or name in contract:
+                continue
+            kind = COLUMN_TYPES[type(value)]
+            if columns.setdefault(name, kind) == "bigint" and kind == "double":
+                columns[name] = kind  # whole numbers fit in a column of decimals
     return columns
 
 
 def _check_types(con: duckdb.DuckDBPyConnection, table: str, rows: list[dict[str, Any]]) -> None:
     """DuckDB converts on insert without a warning, for example 10.5 to 10 in a bigint column."""
-    types = {name: kind.lower() for name, kind, *_ in con.execute(f"describe {table}").fetchall()}
+    # A name in another case is the same column for DuckDB.
+    types = {name.lower(): kind.lower() for name, kind, *_ in con.execute(f"describe {table}").fetchall()}
     for row in rows:
         for name, value in row.items():
             if value is None:
                 continue
-            kind = COLUMN_TYPES[type(value)]
-            if kind != types[name] and (kind, types[name]) != ("bigint", "double"):
-                raise ValueError(f"{table}.{name}: the column is {types[name]}, got {kind}")
+            kind, column = COLUMN_TYPES[type(value)], types[name.lower()]
+            if kind != column and (kind, column) != ("bigint", "double"):
+                raise ValueError(f"{table}.{name}: the column is {column}, got {kind}")
 
 
 def _quote(name: str) -> str:
