@@ -30,9 +30,11 @@ Docker and Airflow 3 as their blocks need them.
 - `src/pitwall` never imports `pitwall_lab`. The agents must not reach labels or the injector.
 - The words "fault" and "inject", template names and labels never appear in a bundle, a
   prompt or a message from code.
+- People see the agents by the display names in `DESIGN.md`, "The agents". Code and messages keep the ids. The
+  block that posts to Slack (Phase 2) reads the names from one map.
 - Code, docs and commits in English. No Co-Authored-By trailer.
-- The author approved the push, pull request and merge of everything up to Block 1, once the secret
-  checks are in place and clean. Later blocks stay local until the author says otherwise. Never use
+- The author approved the push, pull request and merge of Blocks 1 to 6, each with the secret checks clean and
+  CI green. Stop before Block 7: the author decides on the gate checks and the path list first. Never use
   `git push --mirror`.
 - Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
   check-your-understanding question. Split a block that outgrows this.
@@ -185,12 +187,12 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
     commands the DAG will run.
   - Models `stg_invoices`, `stg_customers`, `stg_accounts` and the incremental `fct_invoices`.
 
-- [ ] **Step 1:** Write failing tests: `test_clean_week_is_green` (7 days, `failed == set()`),
+- [x] **Step 1:** Write failing tests: `test_clean_week_is_green` (7 days, `failed == set()`),
   `test_completeness_check_bites` (delete one raw row, expect `{"assert_invoices_complete"}`),
   `test_replay_moves_valid_rows_out_of_the_dlq`.
-- [ ] **Step 2:** Implement. `assert_invoices_complete` compares `fct_invoices` with `raw._received`
+- [x] **Step 2:** Implement. `assert_invoices_complete` compares `fct_invoices` with `raw._received`
   per day.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: Acme warehouse load and dbt models`.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: Acme warehouse load and dbt models`.
 
 ### Block 5: Plant `schema_mismatch_dlq`
 
@@ -237,6 +239,21 @@ writing.
 A patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then the received count and the
 count kept by the mock API agree, with rows lost. So check 3 compares the received count with the rows in the
 rebuilt source files. Show the author this change together with the five checks.
+
+To decide with the author: `load.py` is on the path list too, and it writes `raw._received`. A patch there can
+lower that number, and `assert_invoices_complete` passes with rows lost. Proposal: check 3 also compares the rows
+of `fct_invoices` with the source files. And `assert_invoices_complete` is the only dbt check so far, so check 4
+("every other check passes") has nothing to run until there are more.
+
+Found in the review of Block 4, for this block:
+- Compare the values of `fct_invoices` with the source files too, not only the number of rows.
+- A replay after the next day has run stays red, because `fct_invoices` only takes rows newer than its latest.
+  So the gate and Release replay before the next day runs.
+- For the same reason, `rebuild_day` must delete the day from `fct_invoices` before it builds.
+- `replay` uses `contracts.py` only. A conversion written in `extract.py` does not reach the queued rows. Say so
+  in the Fixer's tool description.
+- The sandbox image holds only Acme's dependencies, and mounts only `acme/`, `landing/` and the warehouse. Today
+  Acme's code can import `pitwall_lab`.
 
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`

@@ -4,9 +4,7 @@
 # 2. gitleaks on the raw bytes: every file, file name, commit message and tag message.
 # 3. A plain search for Anthropic keys. gitleaks needs a quote or a space after the key, and does
 #    not know the keys tied to a user, which have no number in `sk-ant-abc-`.
-set -eu
-# A pipe fails when any part of it fails. Linux's plain sh may lack this; CI runs bash.
-if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
+set -euo pipefail  # a pipe fails when any part of it fails; plain sh on Linux has no such option
 export LC_ALL=C
 # `git replace` shows another commit in place of the one that a push sends.
 export GIT_NO_REPLACE_OBJECTS=1

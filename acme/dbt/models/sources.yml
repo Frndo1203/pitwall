@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: raw
+    tables:
+      - name: billing__invoices
+      - name: billing__customers
+      - name: crm__accounts
+      - name: _received
+        description: Rows that each extract got from the source, counted before the contract check.

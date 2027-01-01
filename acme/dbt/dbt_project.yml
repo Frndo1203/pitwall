@@ -1,0 +1,11 @@
+name: acme
+version: "1.0"
+config-version: 2
+profile: acme
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  acme:
+    +materialized: view

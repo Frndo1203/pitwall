@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Looks for secrets in everything about to leave, including commits made with --no-verify.
 here=$(dirname "$0")
 . "$here/secret-checks.sh"

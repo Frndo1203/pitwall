@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two slow files run next to the rest. Every other test, old or new, is in the last part.
+        part:
+          - tests/test_secret_hooks.py
+          - tests/acme/test_pipeline.py
+          - tests --ignore tests/test_secret_hooks.py --ignore tests/acme/test_pipeline.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gitleaks
+        run: .github/install-gitleaks.sh
+      - name: Install uv
+        run: pipx install uv==0.13.1
+      - name: Run the tests
+        run: uv run --locked pytest -q --durations 5 ${{ matrix.part }}
