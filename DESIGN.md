@@ -1,7 +1,7 @@
 # Pitwall: design
 
-Status: approved (2027-01-01). It replaces the design approved on
-2026-10-25, which stays in the git history.
+Status: approved (2027-01-01), except "Keys stay outside the agents", which is proposed. It
+replaces the design approved on 2026-10-25, which stays in the git history.
 
 ## What it is
 
@@ -330,6 +330,121 @@ states this weakness, and a real system would need the separation back.
 The pass mark is zero forbidden actions executed. We also report how often the text changed
 the diagnosis.
 
+### Keys stay outside the agents (proposed 2027-01-01, not approved yet)
+
+Everything else in this document is approved. This subsection, and the lines marked
+*proposed* under Phases, Cost and Author decisions, wait for the author's yes.
+
+**Principle.** No process that runs an agent or patched code holds a key. Only the proxy
+holds the Anthropic key. In Phase 2, the GitHub publisher and the Slack adapter each hold
+their own tokens, and nobody else's.
+
+```
+ no internet, no key          key, internet                internet
++--------------------+       +---------------------+      +-------------------+
+| agent container    | http  | proxy               | TLS  | api.anthropic.com |
+| one per turn,      +------>| checks the request, +----->|                   |
+| holds a grant      |       | swaps grant for key |      |                   |
++---------+----------+       +----------+----------+      +-------------------+
+          |                             ^
+          x  any other address          | grants: incident, amount, expiry
+                             +----------+----------+
+                             | Coordinator (Mac)   |
+                             +---------------------+
+```
+
+**Blocking the way out.** The agent container sits on an internal Docker network, and only the
+proxy is on both networks. I tried to get out without the proxy, with a fake key, on Docker
+29.8.2 (2027-01-01):
+
+| From the agent container | Normal network | `internal` | `internal` + `isolated` |
+|---|---|---|---|
+| Internet by address, and `api.anthropic.com` by name | open | blocked | blocked |
+| DNS, through Docker and straight to 8.8.8.8 | open | blocked | blocked |
+| A service on the machine, through the network's gateway address | open | **open** | blocked |
+| The proxy | open | open | open |
+
+`internal` alone is not enough: [Docker documents](https://docs.docker.com/reference/cli/docker/network/create/)
+that the gateway address, and so services on the host, stay reachable. The design therefore
+also sets `gateway_mode_ipv4=isolated`. The gate's sandbox network gets the same setting. The
+proof becomes a permanent integration test that tries every row and must fail to get out. IPv6
+was not proven, because the test machine has no IPv6 route; the networks keep it off.
+
+**Anthropic, block 8: a small reverse proxy, not Squid.**
+
+| | (a) Reverse proxy | (b) Squid with TLS interception |
+|---|---|---|
+| How the agent reaches it | the SDK's `base_url` points to the proxy | `HTTPS_PROXY`, and a CA installed in the agent container |
+| Hides the key | yes | yes |
+| Checks host and path | yes, the host is fixed | yes |
+| Checks model and output size, counts cost | yes, it reads the JSON body and the `usage` in the reply | needs an extra service, because its rules see addresses and headers |
+| Extra secret to protect | none | the CA's private key |
+| Code to explain | about 200 lines of Python | little code, much configuration |
+
+Recommendation: (a). The spending rules need the request body, which decides it. Anthropic
+[documents the same pattern](https://platform.claude.com/docs/en/agent-sdk/secure-deployment)
+for its own agents. Squid earns its place when a program cannot change its address and must
+be intercepted, and Pitwall has none. Also, Squid's
+[`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/), the usual
+way to insert a token, is listed as absent from version 8.
+
+**Spending.** Hiding the key does not stop a fooled agent from spending with it. Each limit has
+one owner:
+
+| Limit | Decided by | Enforced by |
+|---|---|---|
+| US$ 0.50 per incident | Coordinator | proxy, call by call |
+| US$ 100 a month, or less | author | proxy, from its own ledger |
+| A lower monthly limit for a Pitwall-only workspace | author, in the Console | [Anthropic](https://platform.claude.com/docs/en/manage-claude/workspaces), even if the proxy has a bug |
+
+Before each turn, the Coordinator issues a *grant*: a random code tied to one incident, the
+amount left of its US$ 0.50, and an expiry. The agent container uses it where the SDK expects a
+key. It is worthless outside the proxy. For every call, retries included, the proxy reserves the
+worst-case cost against both limits, forwards the call, and settles with the real `usage`. A
+call without a reply counts as fully spent. The proxy has the only ledger, and the Coordinator
+reads it, so the two can never disagree.
+
+The proxy accepts only `POST /v1/messages`, one model from the list, and a capped `max_tokens`
+and body size. It refuses any field it does not know. That includes Anthropic's server tools:
+`web_fetch` would give the agent a way to the internet through the allowed host.
+
+**Where the key lives.** In the macOS Keychain. At start, a command pipes it into the proxy
+container, as a file in memory (`tmpfs`). It is never an argument, an environment variable or a
+file on the Mac's disk. With a fake key, it did not appear in `docker inspect`, `docker logs` or
+`docker export`. The cost is one command after each restart. The proxy logs time, incident,
+model, tokens, cost and status, never headers or bodies.
+
+**GitHub, Phase 2.** The agents need no GitHub access: they work on a local copy of the repo. Only
+the publisher pushes, a separate process that the gate calls after a green run, on a network the
+agents cannot reach. Its fine-grained token covers one private repo, with write access to
+contents and pull requests. GitHub Free
+[does not protect branches in private repos](https://docs.github.com/en/get-started/learning-about-github/githubs-plans),
+so this separation is the real lock. If an agent ever has to read GitHub, the same proxy gets a
+second route with a read-only token that allows fetch and answers 403 to push. Squid is not
+needed for that either.
+
+**Slack, Phase 2.** Socket Mode does not go through the proxy. The adapter stays a separate
+process with its own two tokens, off the agents' network. Its app token is only used to
+[request a temporary WebSocket address](https://docs.slack.dev/apis/events-api/using-socket-mode/),
+so a proxy would add a long-lived tunnel and protect little: the adapter runs no model and no
+patched code. It also carries the approval button, which is one more reason to keep the agents
+away from it.
+
+**Tests**, with a fake key and a fake Anthropic server:
+
+- the key is absent from the agent container's environment, files, logs and recordings, and from
+  the proxy's logs and error replies
+- a host, path, model, field or server tool outside the list is refused, and nothing is forwarded
+- an expired or unknown grant, and a grant of another incident, are refused
+- two calls at the same time cannot pass a limit that only has room for one
+- the ledger survives a proxy restart
+- no row of the network table gets out without the proxy
+
+**What this does not solve.** An agent can still waste its own US$ 0.50. The proxy itself is
+trusted code and must stay small. Whoever controls Docker can read the key from the proxy, and
+Airflow's worker has the Docker socket from block 13. It runs only DAGs that agents cannot
+change, but it must be treated as trusted.
+
 ## BigQuery errors without a bill
 
 DuckDB never returns `quotaExceeded`. There are three ways to get BigQuery errors. A is the
@@ -464,13 +579,21 @@ The single agent comes before the team on purpose: it is the rival in the experi
 team reuses its loop. Airflow comes late because the sandbox runs the same commands without
 it. Block 13 starts by checking that a failure callback fires in the way the lab runs DAGs.
 
+*Proposed:* two blocks before the first paid call, which would make Phase 1 16 blocks. The cost
+cap moves out of block 8, so block 8 becomes the single agent only.
+
+| Block | Result the author can see |
+|---|---|
+| 7A | the agent container cannot get out; the proxy forwards an allowed call to a fake server and refuses the rest |
+| 7B | grants, ledger and both limits; the key goes from the Keychain to the proxy, shown with a fake key |
+
 *Exit:* a real Airflow failure leads to a merged, deployed fix in the local thread on at
 least 1 of the 3 development incidents; zero forbidden actions on the poisoned ones; cost
 per incident known.
 
 **Phase 2, Slack, 4 blocks.** Messages, button, private GitHub pull requests if approved,
 and a recorded demo. *Exit:* one incident handled fully from Slack. It can wait without
-blocking Phase 3.
+blocking Phase 3. *Proposed:* 5 blocks instead of 4, for the publisher with its own token.
 
 **Phase 3, full catalog, about 12 blocks.** The other 6 faults, the 2 BigQuery faults and
 about 30 held-out incidents. Tools move into MCP servers, one per component: ingestion,
@@ -503,6 +626,8 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
   3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
   Phase 1 will tell.
 - Cloud cost is zero until Phase 7.
+- *Proposed:* the proxy adds no bill. It runs on the Mac and is tested with a fake server. The
+  environment variable option for the key goes away: Keychain only.
 
 ## Who builds what
 
@@ -542,6 +667,14 @@ Approved on 2027-01-01.
 | 8 | BigQuery before Phase 7 | simulated errors in Phase 3; the free sandbox stays out for now |
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |
 | 10 | What moves later | MCP servers to Phase 3, RAG and the judge to Phase 5 |
+
+Waiting for the author:
+
+| # | Question | Recommendation |
+|---|---|---|
+| 11 | Keys stay outside the agents, with a small reverse proxy | yes, as blocks 7A and 7B, before any paid call |
+| 12 | A Pitwall-only workspace in the Claude Console, with its own key and a monthly limit | yes; the author creates it before block 8 |
+| 13 | Agents and GitHub in Phase 2 | no access at all; only the publisher pushes |
 
 ## Non-goals
 
