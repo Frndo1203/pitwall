@@ -133,6 +133,13 @@ def test_a_broken_model_is_reported(lab: Path, broken: str, failed: str) -> None
     assert build(lab, WEEK[-1]) == {failed}
 
 
+def test_results_of_an_older_run_are_not_reported(lab: Path) -> None:
+    sql(lab, "delete from raw._received")
+    assert build(lab, WEEK[-1]) == CHECK
+    (lab / "acme/dbt/models/fct_invoices.sql").write_text("{{ broken")
+    assert build(lab, WEEK[-1]) == {"dbt_build"}
+
+
 def test_acme_sees_no_other_environment_variable(lab: Path, monkeypatch) -> None:
     monkeypatch.setenv("SOME_SECRET", "do-not-pass-me")
     load = lab / "acme/ingestion/acme_ingestion/load.py"
@@ -146,7 +153,7 @@ def test_the_run_leaves_acmes_code_untouched(clean_week) -> None:
     original = Path(__file__).parents[2] / "acme"
 
     def code(root: Path) -> dict[str, bytes]:
-        files = (p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-        return {str(p.relative_to(root)): p.read_bytes() for p in files}
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
-    assert code(clean_week[0] / "acme") == code(original)
+    expected = {name: text for name, text in code(original).items() if "__pycache__" not in name}
+    assert code(clean_week[0] / "acme") == expected
