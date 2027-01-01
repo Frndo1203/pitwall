@@ -316,14 +316,14 @@ author.
 
 ### Block 8: Cost caps and the single agent
 
-First paid block. It starts only with the tests of Blocks 7A and 7B green. Ask for the key through T3's
-secure card and store it in the Keychain, where Block 7B already reads the fake one. Confirm the model and its
+First paid block. It starts only with the tests of Blocks 7A and 7B green. The key
+is already in the Keychain, under the name that Block 7B reads. Confirm the model and its
 current price with the author before the first call.
 
-Before this block the author creates a workspace used only by Pitwall, with its own key and monthly
-limit (question 12 of the design, approved). Still to check with the author: the real monthly limit of the
-key (the author believes it is US$ 100, unconfirmed); and whether other uses count toward it. If they
-do, the `per_month` cap below must be lower than what those uses leave.
+The workspace used only by Pitwall exists, with its own key in the Keychain and a limit of US$ 100 a month.
+Before the first call, check in the Console that the month's credit is active, and how much is left. The
+credit belongs to the whole account, so if other uses spend from it, the `per_month` cap below must be lower
+than what they leave.
 
 **Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
 `tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`

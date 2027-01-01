@@ -663,10 +663,13 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
   hard stop. They use the author's personal API key, which lives in the macOS Keychain and,
   while Squid runs, in its memory. It is never in the repo, an environment variable, a log, a
   bundle or a test recording.
+- The monthly budget is a credit of US$ 100 that renews every month and does not add up. The account
+  has no card, so a call fails when the credit ends. Block 8 starts by checking that the
+  month's credit is active.
 - Every evaluation run prints its worst case first and stops at its own cap. The Phase 4
   experiment needs a separate yes: one agent, the fixed line and the team on 30 incidents,
-  3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
-  Phase 1 will tell.
+  3 times, is up to US$ 135 at the current cap. That does not fit in one month, so it is split over two
+  months or made smaller. The cost measured in Phase 1 decides which, before the run starts.
 - Cloud cost is zero until Phase 7.
 - Squid adds no bill. It runs on the Mac and is tested with a fake server.
 
