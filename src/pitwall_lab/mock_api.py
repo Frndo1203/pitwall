@@ -14,6 +14,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 from secrets import compare_digest
+from threading import Lock
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -28,6 +29,7 @@ def create_app(data_dir: Path) -> FastAPI:
     tokens = json.loads((data_dir / "config" / "tokens.json").read_text())
     tables = _read_tables(data_dir / "sources")
     served: dict[tuple[str, str], set[str]] = {}  # (table, day) -> ids
+    counting = Lock()  # FastAPI answers several requests at once, each in its own thread
 
     @app.get("/{source}/{entity}")
     def list_rows(
@@ -60,9 +62,10 @@ def create_app(data_dir: Path) -> FastAPI:
             rows = rows[ids.index(cursor) + 1 :]
         page = rows[:limit]
 
-        for row in page:
-            served.setdefault((table, _day(row)), set()).add(row["id"])
-        _save_counts(data_dir / "served_counts.json", served)
+        with counting:
+            for row in page:
+                served.setdefault((table, _day(row)), set()).add(row["id"])
+            _save_counts(data_dir / "served_counts.json", served)
         changes = _read_changes(data_dir / "config" / "source_behavior.json", source, entity)
         return {
             "data": [_as_sent(row, changes) for row in page],
@@ -94,7 +97,8 @@ def _day(row: Row) -> str:
 def _save_counts(path: Path, served: dict[tuple[str, str], set[str]]) -> None:
     counts = json.loads(path.read_text()) if path.exists() else {}
     for (table, day), ids in served.items():
-        counts.setdefault(table, {})[day] = len(ids)
+        days = counts.setdefault(table, {})
+        days[day] = max(days.get(day, 0), len(ids))  # a restart forgets the ids, not the file
     path.write_text(json.dumps(counts, indent=2, sort_keys=True))
 
 

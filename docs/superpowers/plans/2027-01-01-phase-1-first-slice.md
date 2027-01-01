@@ -234,6 +234,11 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
 Docker Desktop must be running. Show the author the five checks and the path list again before
 writing.
 
+To decide with the author: a patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then
+the received count and the count kept by the mock API agree, with rows lost. Proposal: check 3 compares the
+received count with the rows in the rebuilt source files. A day without rows has no entry in
+`served_counts.json`, which means zero.
+
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
 

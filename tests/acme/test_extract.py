@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from acme_ingestion.contracts import find_error
 from acme_ingestion.extract import main
 from acme_ingestion.http_client import open_client
 
@@ -70,6 +71,21 @@ def test_other_contract_fields_are_checked(
     assert bad and {row["_error"] for row in bad} == {error}
 
 
+@pytest.mark.parametrize(
+    "table, field",
+    [
+        *((("billing", "invoices"), f) for f in ("id", "updated_at", "customer_id", "amount", "currency")),
+        *((("billing", "customers"), f) for f in ("id", "updated_at", "crm_account_id")),
+        *((("crm", "accounts"), f) for f in ("id", "updated_at")),
+    ],
+)
+def test_every_contract_field_is_required(sources, read_jsonl, table: tuple[str, str], field: str) -> None:
+    row = read_jsonl(sources / "sources" / "/".join(table) / "2026-01-02.jsonl")[0]
+    assert find_error(*table, row) is None
+    del row[field]
+    assert find_error(*table, row) == f"{field}: missing"
+
+
 def test_only_the_bad_rows_of_a_day_go_to_the_dlq(tmp_path: Path, read_jsonl) -> None:
     good = {"id": "inv_1", "updated_at": "2026-01-02T10:00:00+00:00", "customer_id": "cus_1"}
     good |= {"amount": 100, "currency": "USD"}
@@ -126,6 +142,21 @@ def test_a_failed_page_writes_nothing(tmp_path: Path) -> None:
     with pytest.raises(httpx2.HTTPStatusError):
         main([*args, "--landing", str(tmp_path)], client)
     assert files(tmp_path) == {}
+
+
+def test_asks_for_exactly_one_utc_day(tmp_path: Path) -> None:
+    asked = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        asked.append(dict(request.url.params))
+        return httpx2.Response(200, json={"data": [], "next_cursor": None})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(answer), base_url="http://x")
+    args = ["--source", "billing", "--entity", "invoices", "--ds", "2026-01-31"]
+    main([*args, "--landing", str(tmp_path)], client)
+    assert asked == [
+        {"updated_since": "2026-01-31T00:00:00+00:00", "updated_until": "2026-02-01T00:00:00+00:00"}
+    ]
 
 
 def test_client_takes_address_and_token_from_the_environment(monkeypatch) -> None:

@@ -1,7 +1,8 @@
 """The fake billing and CRM systems: pages, tokens, one day at a time, and a field that changes."""
 
 import json
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,17 @@ def test_only_the_asked_days_are_sent(billing) -> None:
     assert days == {"2026-01-02"}
 
 
+def test_a_day_starts_at_midnight_and_ends_before_the_next(sources, read_jsonl) -> None:
+    path = sources / "sources/billing/invoices/2026-01-02.jsonl"
+    edges = ["2026-01-01T23:59:59", "2026-01-02T00:00:00", "2026-01-02T23:59:59", "2026-01-03T00:00:00"]
+    row = read_jsonl(path)[0]
+    lines = [json.dumps(row | {"id": edge, "updated_at": f"{edge}+00:00"}) for edge in edges]
+    path.write_text("\n".join(lines))
+    client = TestClient(create_app(sources), headers={"Authorization": "Bearer billing-token"})
+    got = {row["id"] for row in rows(client, "/billing/invoices", **DAY)}
+    assert got & set(edges) == set(edges[1:3])
+
+
 def test_bad_token_401(billing, sources) -> None:
     app = create_app(sources)
     for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": "billing-token"}):
@@ -80,6 +92,13 @@ def test_field_type_change_applied(billing, sources, change_field, read_jsonl) -
 
     assert all(type(row["amount"]) is int for row in before)
     assert after == [row | {"amount": str(row["amount"])} for row in original]
+
+
+def test_a_change_stays_on_and_touches_one_entity(billing, change_field) -> None:
+    change_field("invoices", "updated_at", "integer", "2026-01-02")
+    later = {"updated_since": "2026-01-03T00:00:00+00:00"}
+    assert {type(row["updated_at"]) for row in rows(billing, "/billing/invoices", **later)} == {int}
+    assert {type(row["updated_at"]) for row in rows(billing, "/billing/customers", **later)} == {str}
 
 
 def test_field_types_use_real_encodings(billing, sources, change_field, read_jsonl) -> None:
@@ -108,6 +127,35 @@ def test_served_counts_do_not_grow_when_a_day_is_read_again(billing, sources, re
         rows(billing, "/billing/invoices", limit=7, **DAY)
         counts = json.loads((sources / "served_counts.json").read_text())
         assert counts == {"billing/invoices": {"2026-01-02": expected}}
+
+
+def test_served_counts_only_rows_that_were_sent(billing, sources) -> None:
+    billing.get("/billing/invoices", params=DAY | {"limit": 10})
+    counts = json.loads((sources / "served_counts.json").read_text())
+    assert counts == {"billing/invoices": {"2026-01-02": 10}}
+
+
+def test_reading_one_page_after_a_restart_does_not_lower_the_count(billing, sources) -> None:
+    rows(billing, "/billing/invoices", **DAY)
+    before = (sources / "served_counts.json").read_text()
+    again = TestClient(create_app(sources), headers={"Authorization": "Bearer billing-token"})
+    again.get("/billing/invoices", params=DAY | {"limit": 10})
+    assert (sources / "served_counts.json").read_text() == before
+
+
+def test_requests_at_the_same_time_do_not_break_the_counts(billing, sources) -> None:
+    """Airflow runs one extract per entity in parallel."""
+    days = [f"2026-01-0{n}" for n in range(1, 9)]
+
+    def read(day: str) -> int:
+        since = datetime.fromisoformat(f"{day}T00:00:00+00:00")
+        params = {"updated_since": since.isoformat(), "limit": 3}
+        params["updated_until"] = (since + timedelta(days=1)).isoformat()
+        return len(rows(billing, "/billing/invoices", **params))
+
+    with ThreadPoolExecutor(8) as pool:
+        got = dict(zip(days, pool.map(read, days), strict=True))
+    assert json.loads((sources / "served_counts.json").read_text()) == {"billing/invoices": got}
 
 
 def test_served_counts_survive_a_restart(billing, sources) -> None:
