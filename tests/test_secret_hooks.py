@@ -94,7 +94,7 @@ def test_an_allow_comment_does_not_hide_a_key(repo: Path) -> None:
     assert git(repo, "commit", "-m", "add settings").returncode != 0
 
 
-@pytest.mark.parametrize("kind", ["api03", "oat01", "abc"])
+@pytest.mark.parametrize("kind", ["api03", "oat01", "abc", "aBc"])
 def test_every_kind_of_anthropic_key_is_refused(repo: Path, kind: str) -> None:
     """Keys tied to a user have three letters and no number. gitleaks does not know them."""
     (repo / "settings.py").write_text(f'KEY = "{fake_key(kind)}"\n')
@@ -127,13 +127,20 @@ def test_a_hidden_key_is_refused(repo: Path, name: str, text: str, encoding: str
     assert git(repo, "push").returncode != 0
 
 
-@pytest.mark.parametrize("setup", ["color", "attributes", "config file"])
+CONFIGS = {
+    "allows every path": "[extend]\nuseDefault = true\n[allowlist]\npaths = ['.*']\n",
+    "allows every text": "[extend]\nuseDefault = true\n[allowlist]\nregexes = ['.*']\n",
+    # Without `useDefault`, gitleaks has no rules at all. Easy to forget.
+    "has no rules": "[allowlist]\npaths = ['docs/.*']\n",
+}
+
+
+@pytest.mark.parametrize("setup", ["color", "attributes", *CONFIGS])
 def test_git_settings_do_not_blind_gitleaks(repo: Path, setup: str) -> None:
     if setup == "color":
         ok(repo, "config", "color.ui", "always")
-    elif setup == "config file":
-        allow_all = "[extend]\nuseDefault = true\n[allowlist]\npaths = ['.*']\n"
-        commit(repo, ".gitleaks.toml", allow_all)
+    elif setup in CONFIGS:
+        commit(repo, ".gitleaks.toml", CONFIGS[setup])
     else:
         commit(repo, ".gitattributes", "*.py -diff\n")
     (repo / "settings.py").write_text(f'TOKEN = "{fake_token()}"\n')
@@ -199,11 +206,12 @@ def test_push_refuses_a_token_in_the_first_commit(repo: Path) -> None:
     assert "settings.py" in refused.stdout + refused.stderr
 
 
-def test_push_is_refused_when_the_plain_search_breaks(repo: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("tool", ["grep", "tr", "cut"])
+def test_push_is_refused_when_a_tool_breaks(repo: Path, tmp_path: Path, tool: str) -> None:
     commit(repo, "clean.txt", "clean\n")
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "grep").write_text("#!/bin/sh\nexit 2\n")
-    (tmp_path / "bin" / "grep").chmod(0o755)
+    (tmp_path / "bin" / tool).write_text("#!/bin/sh\nexit 2\n")
+    (tmp_path / "bin" / tool).chmod(0o755)
     assert git(repo, "push", path=f"{tmp_path / 'bin'}:{os.environ['PATH']}").returncode != 0
 
 

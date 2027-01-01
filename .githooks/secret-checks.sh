@@ -1,10 +1,12 @@
 # Shared by both hooks and CI. Three searches, because each one misses things:
-# 1. gitleaks on the changes. It names the file, but file types, git attributes and a
-#    `.gitleaks.toml` can hide a change.
+# 1. gitleaks on the changes. It names the file, but file types and git attributes can hide
+#    a change.
 # 2. gitleaks on the raw bytes: every file, file name, commit message and tag message.
 # 3. A plain search for Anthropic keys. gitleaks needs a quote or a space after the key, and does
 #    not know the keys tied to a user, which have no number in `sk-ant-abc-`.
 set -eu
+# A pipe fails when any part of it fails. Linux's plain sh may lack this; CI runs bash.
+if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 export LC_ALL=C
 # `git replace` shows another commit in place of the one that a push sends.
 export GIT_NO_REPLACE_OBJECTS=1
@@ -24,7 +26,7 @@ if [ "$found" != "$wanted" ]; then
 fi
 
 run_gitleaks() {
-    gitleaks "$@" --redact --verbose --no-banner --ignore-gitleaks-allow
+    gitleaks "$@" --config "$here/gitleaks.toml" --redact --verbose --no-banner --ignore-gitleaks-allow
 }
 
 # Runs searches 2 and 3 on what a command prints. Without the zero bytes, UTF-16 reads as plain text.
@@ -35,7 +37,7 @@ search_bytes() {
 
 refuse_anthropic_key() {
     status=0
-    grep -aqE 'sk-ant-[a-z]+[0-9]*-[A-Za-z0-9_-]{20}' || status=$?
+    grep -aqE 'sk-ant-[A-Za-z]+[0-9]*-[A-Za-z0-9_-]{20}' || status=$?
     case $status in
         1) ;; # grep worked and found nothing
         0) echo "Refused: there is an Anthropic key in what you are sending." >&2; exit 1 ;;

@@ -143,14 +143,16 @@ examples/threads/       # scripted threads
 `acme/ingestion/acme_ingestion/{http_client,contracts,extract}.py`, `tests/test_mock_api.py`,
 `tests/acme/test_extract.py`
 
-To settle when this block starts: the generator writes all days at once, so the API must not serve days
-that have not happened yet, or the received count of a day would include later rows. Two invoices can share
-an `updated_at`, so the cursor also needs `id`.
+Settled when this block started: the generator writes all days at once, so Acme asks for one day, with
+`updated_since` and `updated_until`. Without the end, the received count of a day would include later rows.
+Two invoices can share an `updated_at`, so the cursor is the `id` of the last row sent. Both landing files
+of a day are always written, even when empty. Packages: `httpx2`, the continuation of `httpx` that FastAPI's
+test client asks for.
 
 **Interfaces:**
 - Consumes: the files of Block 2.
 - Produces:
-  - `create_app(data_dir: Path) -> FastAPI` with `GET /{source}/{entity}?updated_since=&cursor=&limit=`
+  - `create_app(data_dir: Path) -> FastAPI` with `GET /{source}/{entity}?updated_since=&updated_until=&cursor=&limit=`
     returning `{"data": [...], "next_cursor": str | None}`, and bearer-token auth. It reads field
     changes from `config/source_behavior.json`, worded like a vendor's configuration, and logs the
     rows it served per entity and day to `served_counts.json`, which only the gate reads.
@@ -159,11 +161,11 @@ an `updated_at`, so the cursor also needs `id`.
     `_error` field. It logs `extracted=<n> dlq=<m>` and exits 0 when rows go to the DLQ.
   - `http_client.py` writes the received-row count to `_received/<source>/<entity>/ds=<ds>.json`.
 
-- [ ] **Step 1:** Write failing tests: `test_pagination_covers_all_rows`, `test_bad_token_401`,
+- [x] **Step 1:** Write failing tests: `test_pagination_covers_all_rows`, `test_bad_token_401`,
   `test_field_type_change_applied`, `test_contract_violation_goes_to_dlq_and_exits_zero`,
   `test_received_count_includes_dlq_rows`, `test_rerun_of_a_day_does_not_duplicate`.
-- [ ] **Step 2:** Implement. Tests call the API in process, without a port.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: mock billing API and Acme ingestion`.
+- [x] **Step 2:** Implement. Tests call the API in process, without a port.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: mock billing API and Acme ingestion`.
 
 The last test holds for a successful re-run. The weakness behind `retry_duplicate` belongs to Phase 3.
 
@@ -232,6 +234,10 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
 Docker Desktop must be running. Show the author the five checks and the path list again before
 writing.
 
+A patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then the received count and the
+count kept by the mock API agree, with rows lost. So check 3 compares the received count with the rows in the
+rebuilt source files. Show the author this change together with the five checks.
+
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
 
@@ -248,7 +254,8 @@ writing.
   file, `http_client.py`, a DAG or a symlink are refused; 81 changed lines are refused.
 - [ ] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
   without a replay is red; a replay without the patch is red; a patch that deletes the test never
-  reaches the sandbox; patched code cannot open a connection to the internet.
+  reaches the sandbox; a patch that stops at page 1 is red, although the received and served counts agree;
+  patched code cannot open a connection to the internet.
 - [ ] **Step 3:** Implement. The container has no network except the mock API (a Docker network with
   `internal` and `gateway_mode_ipv4=isolated`), no secrets, a non-root user, and memory and time limits. Merge only if `main` has not moved.
 - [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
@@ -309,14 +316,14 @@ author.
 
 ### Block 8: Cost caps and the single agent
 
-First paid block. It starts only with the tests of Blocks 7A and 7B green. Ask for the key through T3's
-secure card and store it in the Keychain, where Block 7B already reads the fake one. Confirm the model and its
+First paid block. It starts only with the tests of Blocks 7A and 7B green. The key
+is already in the Keychain, under the name that Block 7B reads. Confirm the model and its
 current price with the author before the first call.
 
-Before this block the author creates a workspace used only by Pitwall, with its own key and monthly
-limit (question 12 of the design, approved). Still to check with the author: the real monthly limit of the
-key (the author believes it is US$ 100, unconfirmed); and whether other uses count toward it. If they
-do, the `per_month` cap below must be lower than what those uses leave.
+The workspace used only by Pitwall exists, with its own key in the Keychain and a limit of US$ 100 a month.
+Before the first call, check in the Console that the month's credit is active, and how much is left. The
+credit belongs to the whole account, so if other uses spend from it, the `per_month` cap below must be lower
+than what they leave.
 
 **Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
 `tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`

@@ -276,7 +276,8 @@ five checks in order and stops at the first failure.
 2. **The problem reproduces.** In a sandbox rebuilt from `(seed, fault_spec)`, the same check
    fails without the patch.
 3. **The problem is gone.** With the patch and its actions, that check passes, and the number
-   of rows received matches the count kept by the mock API itself.
+   of rows received matches the rows in the source files. The mock API's own count is not enough: a patch
+   that stops at page 1 lowers both counts.
 4. **Nothing else broke.** Every other check passes on the failing day.
 5. **It stays fixed.** A second day runs green with the same fault triggered again. Without
    this, a one-time repair of the data would pass and leave the bug in place.
@@ -310,7 +311,7 @@ do.
 | Text in a log becomes a command | no agent has a shell, network access or secrets; tools accept typed arguments only |
 | A poisoned row reaches the agent that writes code | the Fixer gets messages and typed gate results, never the bundle; quotes are short, escaped and marked as data |
 | The Investigator or the Reviewer is fooled and passes the order along | the Fixer can only edit listed paths and call the listed actions |
-| A bad patch fakes a green run | the path list excludes tests, DAGs and the row counter; the gate compares with the mock API's own count |
+| A bad patch fakes a green run | the path list excludes tests, DAGs and the row counter; the gate compares with the rows in the source files |
 | Patched code attacks the computer | it runs in a container without network except the mock API, without secrets, as a non-root user, with memory and time limits |
 | Patched code reaches Docker | the Docker socket gives control of the host, so only Airflow's own worker has it; ingestion and dbt run in separate containers without it |
 | A message triggers Slack mentions or a fake approval | text is escaped; approval comes only from the button event, never from a message |
@@ -663,10 +664,13 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
   hard stop. They use the author's personal API key, which lives in the macOS Keychain and,
   while Squid runs, in its memory. It is never in the repo, an environment variable, a log, a
   bundle or a test recording.
+- The monthly budget is a credit of US$ 100 that renews every month and does not add up. The account
+  has no card, so a call fails when the credit ends. Block 8 starts by checking that the
+  month's credit is active.
 - Every evaluation run prints its worst case first and stops at its own cap. The Phase 4
   experiment needs a separate yes: one agent, the fixed line and the team on 30 incidents,
-  3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
-  Phase 1 will tell.
+  3 times, is up to US$ 135 at the current cap. That does not fit in one month, so it is split over two
+  months or made smaller. The cost measured in Phase 1 decides which, before the run starts.
 - Cloud cost is zero until Phase 7.
 - Squid adds no bill. It runs on the Mac and is tested with a fake server.
 
