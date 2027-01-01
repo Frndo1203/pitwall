@@ -1,6 +1,6 @@
 # Pitwall: design
 
-Status: proposed (2027-01-01), not approved yet. It replaces the design approved on
+Status: approved (2027-01-01). It replaces the design approved on
 2026-10-25, which stays in the git history.
 
 ## What it is
@@ -142,13 +142,13 @@ merge and release are code. The code jobs still post in the thread under their o
 
 ## How the conversation works
 
-Each message has a type, an addressee, a short text and typed fields. Code reads only the
-fields, never the text:
+Each message has a type, a short text and typed fields. Code reads only the fields, never the
+text. A `question` names its addressee; for the other types the rules below decide who answers:
 
 | Type | Sent by | Fields |
 |---|---|---|
 | `diagnosis` | Investigator | category, origin layer, resolution types, action and target when a human must act, evidence with quotes |
-| `question` | any agent | what it asks, about which message |
+| `question` | any agent | the addressee |
 | `answer` | whoever was asked or challenged | evidence with quotes |
 | `objection` | Reviewer, or the Fixer against a diagnosis | the message it attacks, and evidence or a line of the patch |
 | `no_objection` | whoever reviews or objected | the message it accepts |
@@ -177,8 +177,9 @@ Two threads of the same fault can therefore take different paths. A fixed order 
 cheaper and easier to test, but the Fixer could not send the Investigator back to work.
 
 **What counts as a disagreement.** The Coordinator checks that the cited file exists and
-contains the quoted text, and returns the message to its author if not. After two rounds on
-the same point without agreement, a human is called.
+contains the quoted text, and returns the message to its author if not. A round is one
+objection and its answer. An objection that would open a third round on the same message calls
+a human instead.
 
 **What an objection can do.** It can hold a patch back from the gate. It can never merge
 one: only the gate can. So a wrong Reviewer costs time, not a bad merge.
@@ -494,8 +495,9 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
 ## Cost
 
 - No LLM call happens before block 8. Until then the cost is zero.
-- From block 8, paid calls need a budget the author has approved. Proposed: US$ 20 a month,
-  with a hard stop.
+- From block 8, paid calls have a budget of US$ 100 a month, approved by the author, with a
+  hard stop. They use the author's personal API key, which lives in the macOS Keychain or an
+  environment variable, never in the repo, a log, a bundle or a test recording.
 - Every evaluation run prints its worst case first and stops at its own cap. The Phase 4
   experiment needs a separate yes: one agent, the fixed line and the team on 30 incidents,
   3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
@@ -524,18 +526,18 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
 - The agent that reads raw evidence does not write code, except the single agent in the lab.
 - Code, docs and commits in English.
 
-## Decisions for the author
+## Author decisions
 
-Nothing below is settled until the author says so. The text above assumes the recommendation.
+Approved on 2027-01-01.
 
-| # | Decision | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| 1 | Is an Airflow failure caused by a source change "platform error" enough for the first slice? | yes, `schema_mismatch_dlq`; otherwise start with `oom_extract` |
+| 1 | Is an Airflow failure caused by a source change "platform error" enough for the first slice? | yes, start with `schema_mismatch_dlq` |
 | 2 | Agents and permissions | three LLM agents; opening, merging and deploying stay code |
 | 3 | What agents may change | the path list above, 80 lines; tests and DAGs always go to a human |
 | 4 | The single agent reads evidence and writes code | allow it only in the lab, as the rival |
 | 5 | If the team does not win | say so in the README and make one agent the default engine in the lab, with its security weakness stated |
-| 6 | LLM budget, and limits per incident | US$ 20 a month with a hard stop; US$ 0.50, 16 messages, 3 gate runs |
+| 6 | LLM budget, and limits per incident | US$ 100 a month with a hard stop; US$ 0.50, 16 messages, 3 gate runs per incident; the Phase 4 experiment still needs its own yes |
 | 7 | LLM provider and model | a small Claude model, the same for every arm; confirm the price before block 8 |
 | 8 | BigQuery before Phase 7 | simulated errors in Phase 3; the free sandbox stays out for now |
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |

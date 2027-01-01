@@ -1,9 +1,8 @@
 # Pitwall
 
 A team of AI agents that resolves data pipeline incidents by talking in a thread.
-Build-to-learn portfolio project. The full design is in `DESIGN.md` (pivot proposed
-2027-01-01, not approved yet). Read it before any non-trivial work. No code before the author
-approves it.
+Build-to-learn portfolio project. The full design is in `DESIGN.md` (pivot approved
+2027-01-01). Read it before any non-trivial work.
 
 ## Goal
 
@@ -91,9 +90,11 @@ trade-offs, what failed, and the metrics. It becomes the final public write-up.
 
 ## Current state
 
-- The pivot in `DESIGN.md` waits for the author's approval. After that, write a new Phase 1
-  plan. Do not execute `docs/superpowers/plans/2026-10-25-phase-0-lab.md`: it follows the old
-  design, and its Tasks 2 to 10 are only source material.
+- Phase 1 plan: `docs/superpowers/plans/2027-01-01-phase-1-first-slice.md`. Execute one block
+  at a time and stop after each for the author's review. The plan's checkboxes show progress.
+- `docs/superpowers/plans/2026-10-25-phase-0-lab.md` is superseded. Do not execute it.
+- LLM budget: US$ 100 a month from block 8, hard stop. No paid call before block 8. The
+  Phase 4 experiment needs its own yes. The API key never enters the repo, a log or a bundle.
 - Task 1 (the fault catalog and `Label` model) was written by Claude at the author's request
   on 2026-11-01, after the author approved the design decisions. Both stay valid after the pivot.
 - Docker Desktop must be running before Phase 1, block 7 (the gate's sandbox container).

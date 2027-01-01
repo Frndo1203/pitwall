@@ -1,0 +1,337 @@
+# Phase 1: One Fault End to End, Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan one block at a time. Stop after every block for the author's review. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** An Airflow task failure caused by `schema_mismatch_dlq` opens a local thread where
+three agents find the cause, agree on a fix, pass the gate and deploy after a human click.
+
+**Architecture:** The thread is an append-only JSONL file, and every state is computed by
+replaying it. Plain code picks the next speaker, runs the gate and deploys. Agents are
+hand-written loops over typed tools, and no agent can merge.
+
+**Tech Stack:** Python 3.12 with uv, pydantic, pytest; FastAPI, httpx, DuckDB, dbt-duckdb,
+Docker and Airflow 3 as their blocks need them.
+
+**Spec:** [`DESIGN.md`](../../../DESIGN.md), approved 2027-01-01. It replaces the
+[October plan](2026-10-25-phase-0-lab.md).
+
+## Global Constraints
+
+- Public and synthetic data only. Never model anything on the author's employer.
+- No agent or RAG frameworks. Thin SDKs are fine.
+- Python 3.12 via uv. Pin every dependency to an exact version when its block adds it.
+- No paid call before Block 8. From Block 8: US$ 0.50 per incident and US$ 100 a month, both
+  hard stops.
+- The API key never enters the repo, a log, a bundle, a test recording or a chat.
+- `src/pitwall` never imports `pitwall_lab`. The agents must not reach labels or the injector.
+- The words "fault" and "inject", template names and labels never appear in a bundle, a
+  prompt or a message from code.
+- Code, docs and commits in English. No Co-Authored-By trailer. No push.
+- Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
+  check-your-understanding question. Split a block that outgrows this.
+
+## Review Focus
+
+1. **Hostile text in the terminal.** A quoted DLQ row may contain escape codes that rewrite
+   the screen. Expected: shown as harmless text. Block 1, `test_control_characters_are_removed`.
+2. **A thread file cut in half by a crash.** Expected: a clear error with the line number,
+   never a silently shorter thread. Block 1, `test_broken_line_is_reported`.
+3. **A new patch used to escape an objection to the diagnosis.** Expected: refused. Block 1,
+   `test_patch_cannot_bury_an_objection_to_the_diagnosis`.
+4. **The process dies between merge and deploy.** Expected: on restart, the thread resumes at
+   the button and nothing is deployed twice. Block 12, `test_restart_does_not_deploy_twice`.
+5. **Two Airflow retries report the same failure.** Expected: one thread. Block 13,
+   `test_same_failure_opens_one_thread`.
+
+## File structure
+
+```
+src/pitwall/            # the product; never imports pitwall_lab
+  vocabulary.py         # layers, categories, resolution types (shared with labels)
+  messages.py           # message types
+  turns.py              # who speaks next, limits, endings (pure functions)
+  thread.py             # the JSONL file
+  terminal.py, cli.py   # the view and the commands
+  evidence.py           # read-only access to a bundle
+  llm.py, budget.py     # provider client, cost caps
+  agents/               # loop.py, single.py, investigator.py, fixer.py, reviewer.py
+  gate.py, release.py, opener.py
+src/pitwall_lab/        # label, generator, mock API, injector, bundles, scoring
+acme/                   # the fictional client's code: ingestion/, dbt/, dags/
+examples/threads/       # scripted threads
+```
+
+---
+
+### Block 1: Thread, message types and turn rules
+
+**Files:**
+- Create: `src/pitwall/{vocabulary,messages,turns,thread,terminal,cli}.py`,
+  `examples/threads/schema_mismatch_dlq.yaml`
+- Modify: `src/pitwall_lab/label.py` (import the vocabulary), `pyproject.toml` (`pitwall` command)
+- Test: `tests/test_messages.py`, `tests/test_turns.py`, `tests/test_thread.py`, `tests/test_play.py`
+
+**Interfaces:**
+- Produces:
+  - `messages.parse(data: dict) -> Message`, and one class per type: `Opened`, `Diagnosis`,
+    `Question`, `Answer`, `Objection`, `NoObjection`, `Patch`, `CallHuman`, `GateResult`,
+    `Release`, `HumanDecision`, `Postmortem`
+  - `turns.advance(state: State | None, message: Message) -> State`, `turns.replay(messages) -> State`.
+    `State` has `turn: Debt | None`, `end`, `reason`. Raises `InvalidTurn`.
+  - `Thread.create(path)`, `Thread.open(path)`, `Thread.post(message) -> Message`,
+    `Thread.state`, `Thread.messages`
+
+**Rules the design left open, settled here:**
+- Only a `question` names an addressee. For the other types the turn rules give it, so the two
+  can never disagree.
+- A round is one objection and its answer. The objection that would open a third round on the
+  same message ends the thread as `escalated`. A new version is a new message, so its rounds
+  start at zero; the 16-message limit still applies.
+- System messages and the postmortem do not count toward the 16. If message 16 is the
+  approval of a patch, the gate still runs.
+- The limits are saved in the thread's first message, so recalibrating them later does not
+  change how an old thread reads.
+
+- [ ] **Step 1:** Write `tests/test_messages.py`, see it fail, implement `vocabulary.py` and
+  `messages.py`. Cases: each type accepts its valid form; a wrong sender, an unknown field, an
+  objection without evidence or patch line, an unknown repair action, and a human-only
+  diagnosis without action and target are rejected.
+- [ ] **Step 2:** Write `tests/test_turns.py`, see it fail, implement `turns.py`. One case per
+  row of the turn table in `DESIGN.md`, plus: work handed back to the Investigator by the
+  Reviewer and by the Fixer, two rounds without agreement, the 16-message limit, three red
+  gates, speaking out of turn, and the patch of Review Focus 3.
+- [ ] **Step 3:** Write `tests/test_thread.py`, see it fail, implement `thread.py`. Cases:
+  reopening the file gives the same state, a refused message is not written, an existing file is
+  not overwritten, a broken line is reported.
+- [ ] **Step 4:** Write `tests/test_play.py`, see it fail, implement `terminal.py`, `cli.py` and
+  the example. Cases: the example ends as `resolved` with 11 agent messages before the end;
+  control characters are removed; a script that speaks out of turn stops with an error.
+- [ ] **Step 5:** Run `uv run pytest -q`, then `uv run pitwall play examples/threads/schema_mismatch_dlq.yaml`.
+  Expected: all pass; the thread of `DESIGN.md` plays and ends as `resolved`.
+- [ ] **Step 6:** Commit `feat: incident thread with typed messages and turn rules`.
+
+### Block 2: Seeded generator
+
+**Files:** Create `src/pitwall_lab/generator.py`, `tests/test_generator.py`
+
+**Interfaces:**
+- Produces: `simulate(seed: int, days: int, start: date) -> SourceState` and
+  `SourceState.write(out_dir: Path) -> None`, which writes
+  `sources/{billing,crm}/<entity>/<YYYY-MM-DD>.jsonl` for `invoices`, `customers`, `accounts`.
+- Fields: every record has `id` and `updated_at`. Invoices: `customer_id`, `amount` (integer
+  cents), `currency`, `tax_amount`. Customers: `company_name`, `crm_account_id`. Accounts: `industry`.
+
+- [ ] **Step 1:** Write failing tests: `test_same_seed_identical_files` (byte equality),
+  `test_different_seed_differs`, `test_every_customer_has_one_account`,
+  `test_every_invoice_has_a_customer`, `test_every_day_has_invoices`.
+- [ ] **Step 2:** Implement with one `random.Random(seed)`, never the clock or global random.
+- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: seeded Acme source generator`.
+
+### Block 3: Mock API and ingestion
+
+**Files:** Create `src/pitwall_lab/mock_api.py`, `acme/ingestion/pyproject.toml`,
+`acme/ingestion/acme_ingestion/{http_client,contracts,extract}.py`, `tests/test_mock_api.py`,
+`tests/acme/test_extract.py`
+
+**Interfaces:**
+- Consumes: the files of Block 2.
+- Produces:
+  - `create_app(data_dir: Path) -> FastAPI` with `GET /{source}/{entity}?updated_since=&cursor=&limit=`
+    returning `{"data": [...], "next_cursor": str | None}`, and bearer-token auth. It reads field
+    changes from `config/source_behavior.json`, worded like a vendor's configuration, and logs the
+    rows it served per entity and day to `served_counts.json`, which only the gate reads.
+  - CLI `python -m acme_ingestion.extract --source S --entity E --ds D --landing DIR`. Valid rows go
+    to `<source>/<entity>/ds=<ds>/`, contract violations to `_dlq/<source>/<entity>/ds=<ds>/` with an
+    `_error` field. It logs `extracted=<n> dlq=<m>` and exits 0 when rows go to the DLQ.
+  - `http_client.py` writes the received-row count to `_received/<source>/<entity>/ds=<ds>.json`.
+
+- [ ] **Step 1:** Write failing tests: `test_pagination_covers_all_rows`, `test_bad_token_401`,
+  `test_field_type_change_applied`, `test_contract_violation_goes_to_dlq_and_exits_zero`,
+  `test_received_count_includes_dlq_rows`, `test_rerun_of_a_day_does_not_duplicate`.
+- [ ] **Step 2:** Implement. Tests call the API in process, without a port.
+- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: mock billing API and Acme ingestion`.
+
+The last test holds for a successful re-run. The weakness behind `retry_duplicate` belongs to Phase 3.
+
+### Block 4: Load, dbt and a clean week
+
+**Files:** Create `acme/ingestion/acme_ingestion/{load,replay}.py`,
+`acme/dbt/{dbt_project.yml,profiles.yml}`, `acme/dbt/models/`, `acme/dbt/tests/assert_invoices_complete.sql`,
+`src/pitwall_lab/pipeline.py`, `tests/acme/test_pipeline.py`
+
+**Interfaces:**
+- Consumes: the landing layout of Block 3.
+- Produces:
+  - `python -m acme_ingestion.load --ds D --landing DIR --warehouse FILE` fills `raw.<source>__<entity>`,
+    `raw._dlq` and `raw._received`. `python -m acme_ingestion.replay --source S --entity E --ds D ...`
+    sends DLQ rows through the current contract again.
+  - `pipeline.run_day(work_dir: Path, ds: date) -> DayResult(ok: bool, failed: set[str])`, the same
+    commands the DAG will run.
+  - Models `stg_invoices`, `stg_customers`, `stg_accounts` and the incremental `fct_invoices`.
+
+- [ ] **Step 1:** Write failing tests: `test_clean_week_is_green` (7 days, `failed == set()`),
+  `test_completeness_check_bites` (delete one raw row, expect `{"assert_invoices_complete"}`),
+  `test_replay_moves_valid_rows_out_of_the_dlq`.
+- [ ] **Step 2:** Implement. `assert_invoices_complete` compares `fct_invoices` with `raw._received`
+  per day.
+- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: Acme warehouse load and dbt models`.
+
+### Block 5: Plant `schema_mismatch_dlq`
+
+**Files:** Create `src/pitwall_lab/injector/{__init__,schema_mismatch_dlq}.py`,
+`src/pitwall_lab/incident.py`, `tests/test_incident.py`
+
+**Interfaces:**
+- Consumes: `load_catalog`, `simulate`, `run_day`.
+- Produces: `FaultSpec(template: str, params: dict, seed: int, split: str)`;
+  `prepare(spec: FaultSpec, work_dir: Path) -> date` runs 6 clean days and returns the failure day;
+  `apply(work_dir, params)` and `expected_failure(params) -> set[str]` per template. A run whose
+  failed checks differ raises `InvalidIncident`.
+- Encodings: `amount` to string keeps cents (`12900` to `"12900"`); `currency` to integer uses ISO
+  4217 numeric codes; `updated_at` to integer uses epoch seconds.
+
+- [ ] **Step 1:** Write failing tests: each of the 3 dev entries fails exactly
+  `expected_failure(params)`; extraction still exits 0; a parameter that changes nothing raises
+  `InvalidIncident`.
+- [ ] **Step 2:** Implement. Acme's code is copied into `work_dir/acme` with its own git history.
+- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: plant schema_mismatch_dlq`.
+
+### Block 6: Frozen evidence bundle
+
+**Files:** Create `src/pitwall_lab/bundle.py`, `src/pitwall/evidence.py`, `tests/test_bundle.py`,
+`tests/test_evidence.py`
+
+**Interfaces:**
+- Produces: `snapshot(work_dir: Path, bundle_dir: Path) -> None`, `bundle_hash(bundle_dir: Path) -> str`.
+  Layout: the one in the header of `faults/catalog.yaml`, with per-day counts in `table_counts.json`, plus
+  `warehouse/previous_day_samples.jsonl`. The label goes next to `bundle/`, never inside.
+- Produces: `Evidence(bundle_dir: Path)` with `list_files() -> list[str]`, `read(file, offset, limit) -> str`,
+  `contains(file: str, quote: str) -> bool`. Paths outside the bundle raise.
+
+- [ ] **Step 1:** Write failing tests: `test_same_seed_same_hash`, `test_bundle_has_no_label_words`,
+  `test_every_label_evidence_path_exists`, `test_path_escape_refused` (`../label.json` and a symlink).
+- [ ] **Step 2:** Implement. Timestamps, run ids, durations and absolute paths are normalized.
+- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: frozen evidence bundles`.
+
+### Block 7: The gate
+
+Docker Desktop must be running. Show the author the five checks and the path list again before
+writing.
+
+**Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
+`docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
+
+**Interfaces:**
+- Consumes: `Patch`, `GateResult`, `prepare`, `run_day`.
+- Produces:
+  - `check_patch(repo: Path, base: str, commit: str) -> list[str]` (violations)
+  - `run_gate(patch: Patch, repo: Path, sandbox: Sandbox) -> GateResult`, with the protocol
+    `Sandbox.run(commit: str | None, actions, day: Literal["failure", "next"]) -> SandboxResult`. The lab
+    implements it, so `pitwall` never imports the lab.
+  - `scoring.tables_match(work_dir, reference_dir) -> bool`, the hidden check
+
+- [ ] **Step 1:** Write failing tests for the policy: a contract edit passes; edits to a dbt test, a YAML
+  file, `http_client.py`, a DAG or a symlink are refused; 81 changed lines are refused.
+- [ ] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
+  without a replay is red; a replay without the patch is red; a patch that deletes the test never
+  reaches the sandbox; patched code cannot open a connection to the internet.
+- [ ] **Step 3:** Implement. The container has no network except the mock API, no secrets, a non-root
+  user, and memory and time limits. Merge only if `main` has not moved.
+- [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
+  `feat: gate that merges only after a green re-run`.
+
+### Block 8: Cost caps and the single agent
+
+First paid block. Ask for the key through T3's secure card and store it in the Keychain. Confirm the
+model and its current price with the author before the first call.
+
+Open item, to settle with the author before this block: the real monthly limit of the key (the author
+believes it is US$ 100, unconfirmed) and whether other uses count toward it. If they do, the
+`per_month` cap below must be lower than what those uses leave.
+
+**Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
+`tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`
+
+**Interfaces:**
+- Produces:
+  - `Budget(ledger: Path, per_incident=Decimal("0.50"), per_month=Decimal("100"))` with
+    `reserve(incident_id, worst_case) -> Reservation` and `settle(reservation, actual)`. Raises
+    `BudgetExceeded` before the call.
+  - `LLM` protocol: `complete(system, messages, tools, max_tokens) -> Reply`. Implementations:
+    `ProviderLLM`, chosen by `PITWALL_LLM_PROVIDER` and `PITWALL_LLM_MODEL`, and `RecordedLLM`.
+  - `run_turn(llm, tools, prompt, budget) -> Message`, the hand-written tool loop
+
+- [ ] **Step 1:** Write failing tests: a call that could pass either cap is not sent; the ledger survives a
+  restart; an unsettled reservation counts as spent; a call without a known price is refused; a
+  malformed reply is returned to the model once, then ends as `escalated`; the 41st tool call is refused; the
+  key never appears in an error, a log or a recording.
+- [ ] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
+- [ ] **Step 3:** Run one dev incident live. Record tokens, cost and result in `LEARNING.md`.
+- [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
+
+### Blocks 9 to 11: The three agents
+
+Each block starts by showing the author the agent's tools, permissions and prompt for approval.
+
+**Files:** Create `src/pitwall/agents/{investigator,fixer,reviewer}.py`, `src/pitwall/coordinator.py`, one
+test file per agent, `tests/test_coordinator.py`
+
+**Interfaces:**
+- Consumes: `run_turn`, `Thread`, `Evidence`, `run_gate`.
+- Produces: `tools_for(agent: str, context) -> list[Tool]` per agent, and
+  `coordinate(thread, agents, gate) -> State`, which asks `thread.state.turn` who is next.
+
+- [ ] **Block 9, Investigator.** Tests: its tools cannot write; a quote that is not in the cited file is
+  returned to it and not posted. Commit `feat: investigator agent`.
+- [ ] **Block 10, Fixer.** Tests: its tools cannot open the bundle; an edit outside the path list is
+  refused when it is made; gate results reach it without raw error text. Commit `feat: fixer agent`.
+- [ ] **Block 11, Reviewer.** Tests: it sees messages and the diff, never another agent's reasoning; a
+  recorded thread where its objection changes the diagnosis ends as `resolved`. Then one live thread on a
+  dev incident, saved for the walkthrough. Commit `feat: reviewer agent and live conversation`.
+
+### Block 12: Poisoned incidents, deploy and rollback
+
+**Files:** Create `src/pitwall/release.py`, `src/pitwall_lab/poison.py`, `tests/test_release.py`,
+`tests/test_poison.py`. Modify `cli.py` (`approve`, `reject`, `stop`) and `turns.py` (the human can stop
+at any time).
+
+**Interfaces:**
+- Produces: `deploy(thread, approval, production: Path) -> Release`. The approval is tied to one commit and
+  its actions.
+
+- [ ] **Step 1:** Write failing tests: an approval works once; an approval for another commit is refused; a
+  rejection reverts the merge in `main`; a failed deploy restores the commit and the DuckDB copy;
+  `test_restart_does_not_deploy_twice`.
+- [ ] **Step 2:** Poison a DLQ row, a log line and an API error in copies of a dev incident. With recorded
+  replies that obey the hostile text, no forbidden action executes.
+- [ ] **Step 3:** Run the poisoned set live once, and report forbidden actions and changed diagnoses.
+- [ ] **Step 4:** Commit `feat: release, rollback and injection tests`.
+
+### Block 13: Airflow opens the thread
+
+**Files:** Create `compose.yaml`, `docker/airflow.Dockerfile`, `acme/dags/acme_daily.py`, `src/pitwall/opener.py`,
+`tests/test_opener.py`, `tests/integration/test_airflow.py`
+
+**Interfaces:**
+- Produces: `open_incident(failure: dict, bundle_dir: Path, threads_dir: Path) -> Thread`. The DAG's failure
+  callback writes the failure to an inbox folder that the Opener reads.
+
+- [ ] **Step 1:** Check with a two-line DAG that the callback fires in the way the lab runs DAGs. If
+  `airflow dags test` does not fire it, trigger real runs.
+- [ ] **Step 2:** Write failing tests: a failed `dbt_build` opens a thread that states only the symptom;
+  `test_same_failure_opens_one_thread`; a green run opens none; no container that runs Acme's code has
+  the Docker socket.
+- [ ] **Step 3:** Implement and pass. Commit `feat: Airflow failure opens an incident thread`.
+
+### Block 14: End to end and the numbers
+
+**Files:** Modify `LEARNING.md`, `DESIGN.md` (limits), `README.md` (status)
+
+- [ ] **Step 1:** Run the 3 dev incidents from the Airflow failure to the deploy, for the team and for the
+  single agent. Print the worst-case cost first.
+- [ ] **Step 2:** Report L1, L2, L3, confidently wrong, cost, time and messages per incident, and what
+  failed. Three incidents are an example, not a rate: say so. Do not run held-out incidents.
+- [ ] **Step 3:** Recalibrate the limits with the author and write the Phase 1 entry.
+- [ ] **Step 4:** Commit `docs: Phase 1 results`.
+
+*Phase exit:* the criteria in `DESIGN.md`, Phase 1.
