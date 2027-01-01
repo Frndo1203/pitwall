@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx2
 
-from acme_ingestion.contracts import CONTRACTS, find_error
+from acme_ingestion.contracts import CONTRACTS, apply_contract
 from acme_ingestion.http_client import fetch_day, open_client
 
 log = logging.getLogger("acme.extract")
@@ -28,21 +28,19 @@ def main(argv: list[str] | None = None, client: httpx2.Client | None = None) -> 
 
     client = client or open_client(args.source)
     rows = fetch_day(client, args.source, args.entity, args.ds, args.landing)
-
-    good, bad = [], []
-    for row in rows:
-        error = find_error(args.source, args.entity, row)
-        if error is None:
-            good.append(row)
-        else:
-            bad.append(row | {"_error": error})
-
-    # Both files are always rewritten, so a second run of a day replaces the first one.
-    day = Path(args.source, args.entity, f"ds={args.ds}")
-    _write(args.landing / day, good)
-    _write(args.landing / "_dlq" / day, bad)
+    good, bad = apply_contract(args.source, args.entity, rows)
+    write_day(args.landing, args.source, args.entity, args.ds, good, bad)
     log.info("%s/%s ds=%s extracted=%d dlq=%d", args.source, args.entity, args.ds, len(rows), len(bad))
     return 0
+
+
+def write_day(
+    landing: Path, source: str, entity: str, ds: date, good: list[dict], bad: list[dict]
+) -> None:
+    """Both files are always rewritten, so a second run of a day replaces the first one."""
+    day = Path(source, entity, f"ds={ds}")
+    _write(landing / day, good)
+    _write(landing / "_dlq" / day, bad)
 
 
 def _write(folder: Path, rows: list[dict[str, Any]]) -> None:

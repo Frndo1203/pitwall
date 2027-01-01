@@ -185,12 +185,12 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
     commands the DAG will run.
   - Models `stg_invoices`, `stg_customers`, `stg_accounts` and the incremental `fct_invoices`.
 
-- [ ] **Step 1:** Write failing tests: `test_clean_week_is_green` (7 days, `failed == set()`),
+- [x] **Step 1:** Write failing tests: `test_clean_week_is_green` (7 days, `failed == set()`),
   `test_completeness_check_bites` (delete one raw row, expect `{"assert_invoices_complete"}`),
   `test_replay_moves_valid_rows_out_of_the_dlq`.
-- [ ] **Step 2:** Implement. `assert_invoices_complete` compares `fct_invoices` with `raw._received`
+- [x] **Step 2:** Implement. `assert_invoices_complete` compares `fct_invoices` with `raw._received`
   per day.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: Acme warehouse load and dbt models`.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: Acme warehouse load and dbt models`.
 
 ### Block 5: Plant `schema_mismatch_dlq`
 
@@ -237,6 +237,11 @@ writing.
 A patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then the received count and the
 count kept by the mock API agree, with rows lost. So check 3 compares the received count with the rows in the
 rebuilt source files. Show the author this change together with the five checks.
+
+To decide with the author: `load.py` is on the path list too, and it writes `raw._received`. A patch there can
+lower that number, and `assert_invoices_complete` passes with rows lost. Proposal: check 3 also compares the rows
+of `fct_invoices` with the source files. And `assert_invoices_complete` is the only dbt check so far, so check 4
+("every other check passes") has nothing to run until there are more.
 
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
