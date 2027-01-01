@@ -1,20 +1,20 @@
 # Pitwall
 
-An AI on-call engineer for data pipelines. When a pipeline breaks, it looks across ingestion, orchestration, dbt and the warehouse, tells you the root cause with the evidence behind it, proposes a fix as a diff and escalates when it is not sure. It never applies a fix by itself, a human approves.
+A small team of AI agents that handles data pipeline incidents in a chat thread. When an Airflow task fails, a thread opens. One agent investigates, one writes the fix, one tries to prove them wrong, and they talk until they agree or call a human. The fix merges only if the pipeline runs again and goes green, and a human presses the button before production.
 
-This is a build-to-learn project. I'm a data engineer moving into AI engineering, so the agent loop, tools, retrieval, evals and judge are written by hand on purpose, no agent or RAG frameworks.
+This is a build-to-learn project. I'm a data engineer moving into AI engineering, so the agent loop, tools, turn rules, evals and judge are built from scratch on purpose, no agent or RAG frameworks.
 
 ## How it is evaluated
 
-Every incident is planted. A fault injector breaks a local lab pipeline in known ways (schema drift, a retry that duplicates a load, late rows, a corrupted payload that goes to the DLQ, OOM, rate limits) and records the true cause. So each incident has a known answer and the agent can be scored against it, including on cascades where the error shows up in dbt but the cause is upstream.
+Every incident is planted. A fault injector breaks a local lab pipeline in known ways (schema drift, a retry that duplicates a load, late rows, OOM, rate limits) and records the true cause. So each incident has a known answer, including cascades where the error shows up in dbt but the cause is upstream.
 
-The headline number is how many held-out incidents get resolved end to end, meaning the proposed fix is applied in a sandbox and the pipeline goes green again, reported next to how often the agent is confidently wrong.
+The headline number is how many held-out incidents get resolved end to end, next to how often the agents are confidently wrong. The team also runs against a single agent with the same cost limit. If the team doesn't win, the result goes here anyway.
 
 ## Status
 
-Design approved, Phase 0 (local lab and fault injector) in progress.
+Redesign proposed on 2027-01-01. The fault catalog and its label model exist, the lab and the agents don't yet.
 
-- [DESIGN.md](DESIGN.md) for the design, phases and metrics
+- [DESIGN.md](DESIGN.md) for the design, an example thread, phases and metrics
 - [LEARNING.md](LEARNING.md) for what I'm learning per phase, including what didn't work
 
 All data is synthetic. The client in the lab, Acme, is fictional.
