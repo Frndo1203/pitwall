@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fails when gitleaks is missing or is not the pinned version, so a hook never passes unchecked.
+wanted=$(cat "$(dirname "$0")/gitleaks-version") || exit 1
+if ! command -v gitleaks >/dev/null; then
+    echo "gitleaks is not installed, so nothing was checked. Install version $wanted." >&2
+    exit 1
+fi
+found=$(gitleaks version)
+if [ "$found" != "$wanted" ]; then
+    echo "gitleaks is $found, but this repo pins $wanted (.githooks/gitleaks-version)." >&2
+    exit 1
+fi

@@ -1,0 +1,163 @@
+"""The git hooks refuse a commit or a push that carries a secret.
+
+Fake keys are created while the tests run, so no secret-shaped text is ever saved in the repo.
+"""
+
+import os
+import secrets
+import shutil
+import string
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).parents[1]
+SYSTEM_PATH = "/usr/bin:/bin"  # has git, never gitleaks
+
+
+def fake_key() -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "sk-ant-" + "api03-" + "".join(secrets.choice(alphabet) for _ in range(93)) + "AA"
+
+
+def git(cwd: Path, *args: str, path: str | None = None) -> subprocess.CompletedProcess[str]:
+    # Without the GIT_ variables, these tests also work when a git hook runs them.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    if path is not None:
+        env["PATH"] = path
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def ok(cwd: Path, *args: str) -> str:
+    result = git(cwd, *args)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A throwaway clone with our hooks and one clean commit already pushed."""
+    ok(tmp_path, "init", "--bare", "-b", "main", "remote.git")
+    clone = tmp_path / "clone"
+    ok(tmp_path, "init", "-b", "main", "clone")
+    shutil.copytree(REPO / ".githooks", clone / ".githooks")
+    ok(clone, "config", "core.hooksPath", ".githooks")
+    ok(clone, "config", "user.name", "Test")
+    ok(clone, "config", "user.email", "test@example.com")
+    ok(clone, "remote", "add", "origin", "../remote.git")
+    commit(clone, "README.md", "hello\n")
+    ok(clone, "push", "-u", "origin", "main")
+    return clone
+
+
+def commit(repo: Path, name: str, text: str, *options: str) -> None:
+    (repo / name).write_text(text)
+    ok(repo, "add", "-A")
+    ok(repo, "commit", "-m", f"change {name}", *options)
+
+
+def test_commit_with_a_key_is_refused_and_the_key_is_not_printed(repo: Path) -> None:
+    key = fake_key()
+    before = ok(repo, "rev-parse", "HEAD")
+    (repo / "settings.py").write_text(f'KEY = "{key}"\n')
+    ok(repo, "add", "-A")
+
+    result = git(repo, "commit", "-m", "add settings")
+
+    assert result.returncode != 0
+    assert "settings.py" in result.stdout + result.stderr
+    assert key not in result.stdout + result.stderr
+    assert ok(repo, "rev-parse", "HEAD") == before
+
+
+def test_an_allow_comment_does_not_hide_a_key(repo: Path) -> None:
+    (repo / "settings.py").write_text(f'KEY = "{fake_key()}"  # gitleaks:' + "allow\n")
+    ok(repo, "add", "-A")
+    assert git(repo, "commit", "-m", "add settings").returncode != 0
+
+
+def test_push_refuses_a_key_that_a_later_commit_removed(repo: Path) -> None:
+    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+    commit(repo, "settings.py", "KEY = None\n")
+    pushed = ok(repo, "rev-parse", "origin/main")
+
+    assert git(repo, "push").returncode != 0
+    assert ok(repo, "ls-remote", "origin", "refs/heads/main").split()[0] == pushed
+
+
+def test_push_refuses_a_key_typed_while_merging(repo: Path) -> None:
+    ok(repo, "switch", "-c", "side")
+    commit(repo, "side.txt", "side\n")
+    ok(repo, "switch", "main")
+    commit(repo, "main.txt", "main\n")
+    ok(repo, "merge", "--no-commit", "--no-ff", "side")
+    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+
+    assert git(repo, "push").returncode != 0
+
+
+def test_push_checks_every_ref_it_sends(repo: Path) -> None:
+    ok(repo, "switch", "-c", "a-dirty")
+    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+    ok(repo, "switch", "-c", "b-clean", "main")
+    commit(repo, "clean.txt", "clean\n")
+
+    assert git(repo, "push", "origin", "a-dirty", "b-clean").returncode != 0
+
+
+def test_clean_commit_push_and_branch_deletion_pass(repo: Path) -> None:
+    ok(repo, "switch", "-c", "clean")
+    commit(repo, "clean.txt", "clean\n")
+    ok(repo, "push", "origin", "clean")
+    ok(repo, "push", "origin", "--delete", "clean")
+
+
+def test_commit_and_push_are_refused_without_gitleaks(repo: Path) -> None:
+    (repo / "clean.txt").write_text("clean\n")
+    ok(repo, "add", "-A")
+    refused = git(repo, "commit", "-m", "clean", path=SYSTEM_PATH)
+    assert refused.returncode != 0
+    assert "gitleaks" in refused.stderr
+
+    ok(repo, "commit", "-m", "clean")
+    refused = git(repo, "push", path=SYSTEM_PATH)
+    assert refused.returncode != 0
+    assert "gitleaks" in refused.stderr
+
+
+def test_another_gitleaks_version_is_refused(repo: Path, tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    other = tmp_path / "bin" / "gitleaks"
+    other.write_text("#!/bin/sh\necho 0.0.1\n")
+    other.chmod(0o755)
+    (repo / "clean.txt").write_text("clean\n")
+    ok(repo, "add", "-A")
+
+    refused = git(repo, "commit", "-m", "clean", path=f"{other.parent}:{SYSTEM_PATH}")
+
+    assert refused.returncode != 0
+    assert "0.0.1" in refused.stderr
+
+
+def test_push_is_refused_when_the_history_cannot_be_read(repo: Path) -> None:
+    commit(repo, "clean.txt", "clean\n")
+    blob = ok(repo, "rev-parse", "HEAD~1:README.md")
+    commit(repo, "README.md", "changed\n")
+    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    assert git(repo, "push").returncode != 0
+
+
+@pytest.mark.parametrize(
+    "name",
+    [".env", ".env.local", "egress.key", "ca.pem", "secrets/a.txt", "secrets.yaml", "key.conf"],
+)
+def test_secret_files_are_ignored(name: str) -> None:
+    assert git(REPO, "check-ignore", "-q", "--no-index", name).returncode == 0
+
+
+@pytest.mark.parametrize("name", [".env.example", "secrets.example.yaml", "docker/squid/squid.conf"])
+def test_templates_are_not_ignored(name: str) -> None:
+    assert git(REPO, "check-ignore", "-q", "--no-index", name).returncode == 1

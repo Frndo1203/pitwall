@@ -1,0 +1,7 @@
+#!/bin/sh
+# Looks for secrets in the staged changes, before the commit exists.
+set -eu
+"$(dirname "$0")/check-gitleaks"
+# gitleaks reports "no leaks" when git cannot read the changes, so git runs alone first.
+git diff --staged >/dev/null
+gitleaks git --pre-commit --staged --redact --verbose --no-banner --ignore-gitleaks-allow

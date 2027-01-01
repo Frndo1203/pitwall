@@ -18,3 +18,12 @@ Redesign approved on 2027-01-01, Phase 1 in progress. The fault catalog and its 
 - [LEARNING.md](LEARNING.md) for what I'm learning per phase, including what didn't work
 
 All data is synthetic. The client in the lab, Acme, is fictional.
+
+## Working on it
+
+The git hooks refuse a commit or a push that carries a secret. They need [gitleaks](https://github.com/gitleaks/gitleaks), in the version written in `.githooks/gitleaks-version`. Turn them on once per clone:
+
+```sh
+git config core.hooksPath .githooks
+uv run pytest -q
+```
