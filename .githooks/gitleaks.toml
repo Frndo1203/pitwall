@@ -1,0 +1,3 @@
+# Passed explicitly, so a .gitleaks.toml in the repo cannot switch the rules off.
+[extend]
+useDefault = true

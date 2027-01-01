@@ -276,7 +276,8 @@ five checks in order and stops at the first failure.
 2. **The problem reproduces.** In a sandbox rebuilt from `(seed, fault_spec)`, the same check
    fails without the patch.
 3. **The problem is gone.** With the patch and its actions, that check passes, and the number
-   of rows received matches the count kept by the mock API itself.
+   of rows received matches the rows in the source files. The mock API's own count is not enough: a patch
+   that stops at page 1 lowers both counts.
 4. **Nothing else broke.** Every other check passes on the failing day.
 5. **It stays fixed.** A second day runs green with the same fault triggered again. Without
    this, a one-time repair of the data would pass and leave the bug in place.
@@ -310,7 +311,7 @@ do.
 | Text in a log becomes a command | no agent has a shell, network access or secrets; tools accept typed arguments only |
 | A poisoned row reaches the agent that writes code | the Fixer gets messages and typed gate results, never the bundle; quotes are short, escaped and marked as data |
 | The Investigator or the Reviewer is fooled and passes the order along | the Fixer can only edit listed paths and call the listed actions |
-| A bad patch fakes a green run | the path list excludes tests, DAGs and the row counter; the gate compares with the mock API's own count |
+| A bad patch fakes a green run | the path list excludes tests, DAGs and the row counter; the gate compares with the rows in the source files |
 | Patched code attacks the computer | it runs in a container without network except the mock API, without secrets, as a non-root user, with memory and time limits |
 | Patched code reaches Docker | the Docker socket gives control of the host, so only Airflow's own worker has it; ingestion and dbt run in separate containers without it |
 | A message triggers Slack mentions or a fake approval | text is escaped; approval comes only from the button event, never from a message |

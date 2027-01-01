@@ -12,7 +12,7 @@ The headline number is how many held-out incidents get resolved end to end, next
 
 ## Status
 
-Redesign approved on 2027-01-01, Phase 1 in progress. The fault catalog and its label model exist, the lab and the agents don't yet.
+Redesign approved on 2027-01-01, Phase 1 in progress. The fault catalog, the chat thread, the mock source API and Acme's ingestion exist. The warehouse, the planted faults and the agents don't yet.
 
 - [DESIGN.md](DESIGN.md) for the design, an example thread, phases and metrics
 - [LEARNING.md](LEARNING.md) for what I'm learning per phase, including what didn't work
@@ -21,7 +21,7 @@ All data is synthetic. The client in the lab, Acme, is fictional.
 
 ## Working on it
 
-The git hooks refuse a commit or a push that carries a secret. They need [gitleaks](https://github.com/gitleaks/gitleaks), in the version written in `.githooks/gitleaks-version`. Install them once per clone, and again when `.githooks/` changes. They are copied, so they also run on a branch that does not have that folder:
+The git hooks refuse a commit or a push that carries a secret. They need [gitleaks](https://github.com/gitleaks/gitleaks), in the version written in `.githooks/gitleaks-version`. Install them once per clone, and again when `.githooks/` changes. They are copied, so they also run on a branch that does not have that folder. In docs, write a fake key as `sk-ant-...`, because anything shaped like a full Anthropic key is refused:
 
 ```sh
 git config --unset core.hooksPath; cp .githooks/* "$(git rev-parse --git-common-dir)/hooks/"

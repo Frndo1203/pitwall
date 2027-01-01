@@ -234,10 +234,9 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
 Docker Desktop must be running. Show the author the five checks and the path list again before
 writing.
 
-To decide with the author: a patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then
-the received count and the count kept by the mock API agree, with rows lost. Proposal: check 3 compares the
-received count with the rows in the rebuilt source files. A day without rows has no entry in
-`served_counts.json`, which means zero.
+A patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then the received count and the
+count kept by the mock API agree, with rows lost. So check 3 compares the received count with the rows in the
+rebuilt source files. Show the author this change together with the five checks.
 
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
@@ -255,7 +254,8 @@ received count with the rows in the rebuilt source files. A day without rows has
   file, `http_client.py`, a DAG or a symlink are refused; 81 changed lines are refused.
 - [ ] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
   without a replay is red; a replay without the patch is red; a patch that deletes the test never
-  reaches the sandbox; patched code cannot open a connection to the internet.
+  reaches the sandbox; a patch that stops at page 1 is red, although the received and served counts agree;
+  patched code cannot open a connection to the internet.
 - [ ] **Step 3:** Implement. The container has no network except the mock API (a Docker network with
   `internal` and `gateway_mode_ipv4=isolated`), no secrets, a non-root user, and memory and time limits. Merge only if `main` has not moved.
 - [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
