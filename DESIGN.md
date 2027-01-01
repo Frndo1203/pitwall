@@ -194,8 +194,8 @@ one: only the gate can. So a wrong Reviewer costs time, not a bad merge.
 | `escalated` | a limit was hit, an agent called a human, or the deploy failed; the thread posts what is known and what is open |
 
 **Limits per incident**, all enforced by the Coordinator: 16 agent messages, 40 tool calls,
-2 rounds per objection, 3 gate runs, 20 minutes up to the button, and US$ 0.50 of LLM cost.
-The Coordinator reserves the worst-case cost of a call before making it, so the cap holds.
+2 rounds per message objected to, 3 gate runs, 20 minutes up to the button, and US$ 0.50 of
+LLM cost. The Coordinator reserves the worst-case cost of a call before making it, so the cap holds.
 These numbers are starting guesses, to be recalibrated at the end of Phase 1.
 
 ### Example thread

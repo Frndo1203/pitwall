@@ -6,18 +6,9 @@ from typing import Any, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-Layer = Literal["ingestion", "orchestration", "transformation", "warehouse"]
+from pitwall.vocabulary import Category, Layer, ResolutionType
+
 Split = Literal["dev", "test_variation", "test_composition"]
-ResolutionType = Literal["code_fix", "config_fix", "data_backfill", "retry_wait", "human_action"]
-Category = Literal[
-    "schema_drift.contract_field_changed",
-    "schema_drift.column_renamed",
-    "duplicates.retry_reappend",
-    "late_data.incremental_filter_miss",
-    "source_error.rate_limited",
-    "auth.credential_expired",
-    "resource_exhaustion.oom",
-]
 
 
 class Label(BaseModel):

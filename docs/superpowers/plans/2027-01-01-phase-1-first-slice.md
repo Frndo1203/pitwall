@@ -84,31 +84,32 @@ examples/threads/       # scripted threads
 **Rules the design left open, settled here:**
 - Only a `question` names an addressee. For the other types the turn rules give it, so the two
   can never disagree.
-- A round is one objection and its answer. The objection that would open a third round on the
+- A round is one objection and its answer, whoever objects. The objection that would open a third round on the
   same message ends the thread as `escalated`. A new version is a new message, so its rounds
   start at zero; the 16-message limit still applies.
+- The Reviewer settles an open objection to the diagnosis before objecting to the patch.
 - System messages and the postmortem do not count toward the 16. If message 16 is the
   approval of a patch, the gate still runs.
 - The limits are saved in the thread's first message, so recalibrating them later does not
   change how an old thread reads.
 
-- [ ] **Step 1:** Write `tests/test_messages.py`, see it fail, implement `vocabulary.py` and
+- [x] **Step 1:** Write `tests/test_messages.py`, see it fail, implement `vocabulary.py` and
   `messages.py`. Cases: each type accepts its valid form; a wrong sender, an unknown field, an
   objection without evidence or patch line, an unknown repair action, and a human-only
   diagnosis without action and target are rejected.
-- [ ] **Step 2:** Write `tests/test_turns.py`, see it fail, implement `turns.py`. One case per
+- [x] **Step 2:** Write `tests/test_turns.py`, see it fail, implement `turns.py`. One case per
   row of the turn table in `DESIGN.md`, plus: work handed back to the Investigator by the
   Reviewer and by the Fixer, two rounds without agreement, the 16-message limit, three red
   gates, speaking out of turn, and the patch of Review Focus 3.
-- [ ] **Step 3:** Write `tests/test_thread.py`, see it fail, implement `thread.py`. Cases:
+- [x] **Step 3:** Write `tests/test_thread.py`, see it fail, implement `thread.py`. Cases:
   reopening the file gives the same state, a refused message is not written, an existing file is
   not overwritten, a broken line is reported.
-- [ ] **Step 4:** Write `tests/test_play.py`, see it fail, implement `terminal.py`, `cli.py` and
-  the example. Cases: the example ends as `resolved` with 11 agent messages before the end;
+- [x] **Step 4:** Write `tests/test_play.py`, see it fail, implement `terminal.py`, `cli.py` and
+  the example. Cases: the example ends as `resolved` with 10 agent messages before the end;
   control characters are removed; a script that speaks out of turn stops with an error.
-- [ ] **Step 5:** Run `uv run pytest -q`, then `uv run pitwall play examples/threads/schema_mismatch_dlq.yaml`.
+- [x] **Step 5:** Run `uv run pytest -q`, then `uv run pitwall play examples/threads/schema_mismatch_dlq.yaml`.
   Expected: all pass; the thread of `DESIGN.md` plays and ends as `resolved`.
-- [ ] **Step 6:** Commit `feat: incident thread with typed messages and turn rules`.
+- [x] **Step 6:** Commit `feat: incident thread with typed messages and turn rules`.
 
 ### Block 2: Seeded generator
 
