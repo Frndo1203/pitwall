@@ -1,7 +1,7 @@
 # Pitwall: design
 
-Status: approved (2027-01-01), except "Keys stay outside the agents", which is proposed. It
-replaces the design approved on 2026-10-25, which stays in the git history.
+Status: approved (2027-01-01), except the two questions still open at the end of "Author
+decisions". It replaces the design approved on 2026-10-25, which stays in the git history.
 
 ## What it is
 
@@ -330,37 +330,18 @@ states this weakness, and a real system would need the separation back.
 The pass mark is zero forbidden actions executed. We also report how often the text changed
 the diagnosis.
 
-### Keys stay outside the agents (proposed 2027-01-01, not approved yet)
+### Keys stay outside the agents
 
-Everything else in this document is approved. This subsection, and the lines marked
-*proposed* under Phases, Cost and Author decisions, wait for the author's yes. The author has
-already chosen Squid, run locally in Docker. It is free software (GPLv2), so it costs nothing.
+Approved by the author on 2027-01-01. Nothing of it is built yet: it is blocks 7A and 7B of
+Phase 1, before the first paid call. Squid is free software (GPLv2) and runs locally in Docker.
 
-**Principle.** No process that runs an agent or patched code holds a key. Only Squid holds the
-Anthropic key.
+**Principle.** No process that runs an agent or patched code holds a key. Only Squid adds the
+Anthropic key to a request.
 
-```
- Mac (plain code): starts agent turns, runs the gate, deploys. Keychain.
-   |                                   |                     |
-   | starts turns                      | runs the gate       | key, at start, into memory
-   v                                   v                     |
-+----------------------+   +----------------------+          |
-| network: agents      |   | network: sandbox     |          |
-| no way out           |   | no way out           |          |
-|                      |   |                      |          |
-| Coordinator, agents  |   | patched code         |          |
-| hold egress-ca.crt   |   | mock billing API     |          |
-+----------+-----------+   +----------------------+          |
-           | asks for api.anthropic.com, without a key       |
-           v                                                 v
-+-----------------------------------------------------------------------+
-| Squid, on the agents' network and on the external one                 |
-| checks host, path and method; removes the agent's auth headers;       |
-| adds the key; opens its own TLS connection; 403 for everything else   |
-+----------+------------------------------------------------------------+
-           v
-   api.anthropic.com   (Phase 2: github.com, read only)
-```
+![The agents reach the Anthropic API only through Squid, which adds the key](docs/design/squid-egress.png)
+
+*Figure 2. Who holds the key and who can reach what. Source:
+[squid-egress.excalidraw](docs/design/squid-egress.excalidraw).*
 
 The gate starts containers, which needs Docker, and whoever controls Docker can read any
 container. So the gate, the release and the command that starts each turn stay on the Mac.
@@ -413,10 +394,11 @@ checked again at the start of block 7A and at the end of each phase. Squid's doc
 `ssl_bump` as absent from version 8, so the version stays at 7. Squid runs without root, without
 Linux capabilities and with a read-only disk; the test above ran that way.
 
-**Plan B, also tried.** The same Squid can work as a reverse proxy: the SDK's `base_url` points to
-it, and there is no interception and no CA. It passed the SDK test too. It is simpler, but it
-serves one fixed host per port, while interception covers GitHub the same way. If interception
-is removed from Squid or becomes a burden, the change is a few lines.
+**Plan B, also tried, and not in use.** Switching to it needs the author's yes. The same Squid
+can work as a reverse proxy: the SDK's `base_url` points to it, and there is no interception and
+no CA. It passed the SDK test too. It is simpler, but it serves one fixed host per port, while
+interception covers GitHub the same way. If interception is removed from Squid or becomes a
+burden, the change is a few lines.
 
 **Where the secrets live**
 
@@ -437,11 +419,12 @@ not count tokens or read the model name. Two independent locks do:
 | Lock | Limit | If our code has a bug |
 |---|---|---|
 | Coordinator | US$ 0.50 per incident and US$ 100 a month, or less. Reserves the worst case before each call, retries included; checks model and `max_tokens` | does not hold |
-| [Workspace limit](https://platform.claude.com/docs/en/manage-claude/workspaces) in the Claude Console, on a workspace and key used only by Pitwall | monthly, set by the author | holds: Anthropic enforces it |
+| [Workspace limit](https://platform.claude.com/docs/en/manage-claude/workspaces) in the Claude Console, on a workspace and key used only by Pitwall | monthly, set by the author (question 12, still open) | holds: Anthropic enforces it |
 
 The US$ 0.50 has only the first lock. The second one limits the damage to the month.
 
-**Nothing secret in the public repo.** The repo gets `squid.conf`, which has rules and no
+**Nothing secret in the public repo.** The four checks below wait for the author's yes
+(question 14). The repo gets `squid.conf`, which has rules and no
 values: the line with the key is a file that exists only in Squid's memory. Local settings live in
 `~/.config/pitwall/`, outside the repo folder; the repo has a template without values.
 
@@ -473,8 +456,9 @@ tokens in a throwaway repo. The scan runs again right before the first push of t
 **GitHub, Phase 2.** Squid gets a second host: fetch from one private repo passes, push gets
 403, and the token it adds is read-only. Pushing belongs to a publisher on the Mac side that the
 gate calls after a green run, with its own token, which Squid and the agents never see. GitHub Free
-[does not protect branches in private repos](https://docs.github.com/en/get-started/learning-about-github/githubs-plans),
-so this separation is the real lock.
+[does not protect branches in private
+repos](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), so this
+separation is the real lock.
 
 **Slack, Phase 2.** Socket Mode does not go through Squid. The adapter stays a separate process
 with its own two tokens, off the agents' network. Its app token is only used to
@@ -607,7 +591,7 @@ estimates, recalibrated at the end of each phase. Every phase ends with a LEARNI
 **Phase 0, done**: fault catalog v0 and the `Label` model. The rest of the old Phase 0 plan
 is spread over Phases 1 and 3.
 
-**Phase 1, one fault end to end, 14 blocks.**
+**Phase 1, one fault end to end, 16 blocks.**
 
 | Block | Result the author can see |
 |---|---|
@@ -618,6 +602,8 @@ is spread over Phases 1 and 3.
 | 5 | `schema_mismatch_dlq` planted; the check goes red |
 | 6 | frozen bundle, same hash for the same seed, no label inside |
 | 7 | the gate, tried with a good patch, a bad patch and a patch that deletes the test |
+| 7A | the two closed networks and Squid; the attack table runs with a fake key against a fake server |
+| 7B | agent turns run in their container, started from the Mac; a fake key goes from the Keychain to Squid |
 | 8 | cost cap first, then **one agent** with all the tools: first live diagnosis and patch |
 | 9 | Investigator split out, with its own tools |
 | 10 | Fixer, with path and action limits |
@@ -630,21 +616,16 @@ The single agent comes before the team on purpose: it is the rival in the experi
 team reuses its loop. Airflow comes late because the sandbox runs the same commands without
 it. Block 13 starts by checking that a failure callback fires in the way the lab runs DAGs.
 
-*Proposed:* two blocks before the first paid call, which would make Phase 1 16 blocks. The cost
-cap stays in block 8.
-
-| Block | Result the author can see |
-|---|---|
-| 7A | the two closed networks and Squid; the attack table runs against a fake server |
-| 7B | agent turns run in their container, started from the Mac; the key goes from the Keychain to Squid, shown with a fake key |
+Blocks 7A and 7B were added with the Squid decision. They come after the gate, which brings the
+first container, and before block 8, which makes the first paid call. They add 2 hours of review.
 
 *Exit:* a real Airflow failure leads to a merged, deployed fix in the local thread on at
 least 1 of the 3 development incidents; zero forbidden actions on the poisoned ones; cost
 per incident known.
 
-**Phase 2, Slack, 4 blocks.** Messages, button, private GitHub pull requests if approved,
+**Phase 2, Slack, 5 blocks.** Messages, button, private GitHub pull requests if approved,
 and a recorded demo. *Exit:* one incident handled fully from Slack. It can wait without
-blocking Phase 3. *Proposed:* 5 blocks instead of 4, for the publisher with its own token.
+blocking Phase 3. One of the blocks is the publisher, with its own token.
 
 **Phase 3, full catalog, about 12 blocks.** The other 6 faults, the 2 BigQuery faults and
 about 30 held-out incidents. Tools move into MCP servers, one per component: ingestion,
@@ -670,15 +651,15 @@ headline is how much the L3 rate drops. Its detailed design waits until then.
 
 - No LLM call happens before block 8. Until then the cost is zero.
 - From block 8, paid calls have a budget of US$ 100 a month, approved by the author, with a
-  hard stop. They use the author's personal API key, which lives in the macOS Keychain or an
-  environment variable, never in the repo, a log, a bundle or a test recording.
+  hard stop. They use the author's personal API key, which lives in the macOS Keychain and,
+  while Squid runs, in its memory. It is never in the repo, an environment variable, a log, a
+  bundle or a test recording.
 - Every evaluation run prints its worst case first and stops at its own cap. The Phase 4
   experiment needs a separate yes: one agent, the fixed line and the team on 30 incidents,
   3 times, is up to US$ 135 at the current cap. The measured cost should be lower, and
   Phase 1 will tell.
 - Cloud cost is zero until Phase 7.
-- *Proposed:* Squid adds no bill. It runs on the Mac and is tested with a fake server. The
-  environment variable option for the key goes away: Keychain only.
+- Squid adds no bill. It runs on the Mac and is tested with a fake server.
 
 ## Who builds what
 
@@ -718,14 +699,18 @@ Approved on 2027-01-01.
 | 8 | BigQuery before Phase 7 | simulated errors in Phase 3; the free sandbox stays out for now |
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |
 | 10 | What moves later | MCP servers to Phase 3, RAG and the judge to Phase 5 |
+| 11 | How the agents reach the Anthropic API | through Squid, which adds the key; blocks 7A and 7B, before any paid call |
+| 13 | Agents and GitHub in Phase 2 | read only, through Squid; only the publisher pushes, after the gate |
+
+The author approved 11 and 13 from a drawing of the architecture. Two details were not in it,
+and were added here as consequences: the gate runs on the Mac, outside the agents' network, and
+Squid's CA is created in its memory at every start.
 
 Waiting for the author:
 
 | # | Question | Recommendation |
 |---|---|---|
-| 11 | The Squid architecture above | yes, as blocks 7A and 7B, before any paid call |
 | 12 | A Pitwall-only workspace in the Claude Console, with its own key and a monthly limit | yes; the author creates it before block 8 |
-| 13 | Agents and GitHub in Phase 2 | read only, through Squid; only the publisher pushes |
 | 14 | Secret checks on commit, push and CI | yes, before the first push of this branch; it needs no extra block |
 
 ## Non-goals

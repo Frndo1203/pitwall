@@ -22,7 +22,11 @@ Docker and Airflow 3 as their blocks need them.
 - Python 3.12 via uv. Pin every dependency to an exact version when its block adds it.
 - No paid call before Block 8. From Block 8: US$ 0.50 per incident and US$ 100 a month, both
   hard stops.
-- The API key never enters the repo, a log, a bundle, a test recording or a chat.
+- The API key never enters the repo, an environment variable, a log, a bundle, a test recording or
+  a chat. It lives in the macOS Keychain and, while Squid runs, in Squid's memory.
+- From Block 7B, agents run only in their container and leave it only through Squid. Squid is never
+  older than 7.7. Blocks 7A and 7B use a fake key and a fake server.
+- Changing Squid to reverse proxy mode (plan B in the design) needs the author's yes first.
 - `src/pitwall` never imports `pitwall_lab`. The agents must not reach labels or the injector.
 - The words "fault" and "inject", template names and labels never appear in a bundle, a
   prompt or a message from code.
@@ -56,8 +60,10 @@ src/pitwall/            # the product; never imports pitwall_lab
   llm.py, budget.py     # provider client, cost caps
   agents/               # loop.py, single.py, investigator.py, fixer.py, reviewer.py
   gate.py, release.py, opener.py
+  egress.py             # starts the networks, Squid and agent turns; runs on the Mac
 src/pitwall_lab/        # label, generator, mock API, injector, bundles, scoring
 acme/                   # the fictional client's code: ingestion/, dbt/, dags/
+docker/                 # sandbox, agent and Squid images
 examples/threads/       # scripted threads
 ```
 
@@ -236,19 +242,73 @@ writing.
 - [ ] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
   without a replay is red; a replay without the patch is red; a patch that deletes the test never
   reaches the sandbox; patched code cannot open a connection to the internet.
-- [ ] **Step 3:** Implement. The container has no network except the mock API, no secrets, a non-root
-  user, and memory and time limits. Merge only if `main` has not moved.
+- [ ] **Step 3:** Implement. The container has no network except the mock API (a Docker network with
+  `internal` and `gateway_mode_ipv4=isolated`), no secrets, a non-root user, and memory and time limits. Merge only if `main` has not moved.
 - [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
   `feat: gate that merges only after a green re-run`.
 
+### Block 7A: Closed networks and Squid
+
+Docker Desktop must be running. Start by checking Squid's advisories and current 7.x version. No real
+key and no call to Anthropic. If `ssl_bump` stops working in the chosen version, stop and tell the
+author.
+
+**Files:** Create `docker/squid/{Dockerfile,squid.conf,start.sh}`, `src/pitwall/egress.py`,
+`tests/integration/{fake_api,test_egress}.py`
+
+**Interfaces:**
+- Consumes: the sandbox network of Block 7.
+- Produces:
+  - `Egress.start(read_key: Callable[[], str], upstream_ca: Path | None = None) -> Egress` and
+    `Egress.stop() -> None`. It creates the networks, starts Squid and pipes the key into its `tmpfs`.
+    `upstream_ca` is only for the fake server of the tests.
+  - `Egress.network: str`, `Egress.proxy_url: str` and `Egress.ca_volume: str`, which holds
+    `egress-ca.crt` and nothing else
+
+- [ ] **Step 1:** Write the fake API: HTTPS, answers as `api.anthropic.com` on a closed network, and records
+  the headers it receives.
+- [ ] **Step 2:** Write failing integration tests, one per row of the attack table in `DESIGN.md`, plus:
+  neither inner network reaches the internet, DNS or the Mac through the gateway address; the fake key is
+  absent from replies, error pages, logs, `docker inspect`, `docker export` and the CA volume; Squid
+  refuses to start without a key.
+- [ ] **Step 3:** Implement. Debian testing with a fixed digest and `squid-openssl` 7.8 or later 7.x. Squid runs
+  without root, capabilities or a writable disk. It deletes the agent's auth headers before adding the
+  key, and logs only time, method, address, status and size.
+- [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
+  `feat: Squid as the only way out of the agents' network`.
+
+### Block 7B: Agent turns in their container
+
+**Files:** Create `docker/agent.Dockerfile`, `src/pitwall/keychain.py`, `tests/test_keychain.py`,
+`tests/integration/test_agent_container.py`. Modify `src/pitwall/egress.py`, `src/pitwall/cli.py`
+(`egress start`, `egress stop`) and `pyproject.toml` (the Anthropic SDK, pinned).
+
+**Interfaces:**
+- Consumes: `Egress`.
+- Produces:
+  - `read_key(service: str = "pitwall-anthropic") -> str`, which calls `security find-generic-password`.
+    Raises `KeyMissing`, without quoting any output of the command.
+  - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> int`
+
+- [ ] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
+  argument or an environment variable. They use a separate Keychain entry with a fake key and delete it.
+- [ ] **Step 2:** Write failing integration tests: the official SDK in the container gets a reply from the fake
+  API, which received the key from Squid; the container has no key in its environment or files, no Docker
+  socket, and no path that was not listed; labels and `pitwall_lab` are not in the image.
+- [ ] **Step 3:** Implement. The container gets `HTTPS_PROXY`, `egress-ca.crt` and a placeholder key.
+- [ ] **Step 4:** All tests pass with the fake key. Show the author the whole path, from the Keychain to the
+  fake API. Commit `feat: agent turns run without a key`.
+
 ### Block 8: Cost caps and the single agent
 
-First paid block. Ask for the key through T3's secure card and store it in the Keychain. Confirm the
-model and its current price with the author before the first call.
+First paid block. It starts only with the tests of Blocks 7A and 7B green. Ask for the key through T3's
+secure card and store it in the Keychain, where Block 7B already reads the fake one. Confirm the model and its
+current price with the author before the first call.
 
-Open item, to settle with the author before this block: the real monthly limit of the key (the author
-believes it is US$ 100, unconfirmed) and whether other uses count toward it. If they do, the
-`per_month` cap below must be lower than what those uses leave.
+Open items, to settle with the author before this block: a workspace used only by Pitwall, with its own
+key and monthly limit (question 12 of the design, not approved yet); the real monthly limit of the
+key (the author believes it is US$ 100, unconfirmed); and whether other uses count toward it. If they
+do, the `per_month` cap below must be lower than what those uses leave.
 
 **Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
 `tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`
@@ -267,7 +327,7 @@ believes it is US$ 100, unconfirmed) and whether other uses count toward it. If 
   malformed reply is returned to the model once, then ends as `escalated`; the 41st tool call is refused; the
   key never appears in an error, a log or a recording.
 - [ ] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
-- [ ] **Step 3:** Run one dev incident live. Record tokens, cost and result in `LEARNING.md`.
+- [ ] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
 - [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
 
 ### Blocks 9 to 11: The three agents
@@ -280,7 +340,9 @@ test file per agent, `tests/test_coordinator.py`
 **Interfaces:**
 - Consumes: `run_turn`, `Thread`, `Evidence`, `run_gate`.
 - Produces: `tools_for(agent: str, context) -> list[Tool]` per agent, and
-  `coordinate(thread, agents, gate) -> State`, which asks `thread.state.turn` who is next.
+  `coordinate(thread, agents) -> State`, which asks `thread.state.turn` who is next. It runs in the
+  agents' container and returns when the gate is due or the thread ends. The command on the Mac then
+  runs `run_gate`, posts the result and starts it again, so the container never controls Docker.
 
 - [ ] **Block 9, Investigator.** Tests: its tools cannot write; a quote that is not in the cited file is
   returned to it and not posted. Commit `feat: investigator agent`.

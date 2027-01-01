@@ -98,4 +98,6 @@ trade-offs, what failed, and the metrics. It becomes the final public write-up.
 - Task 1 (the fault catalog and `Label` model) was written by Claude at the author's request
   on 2026-11-01, after the author approved the design decisions. Both stay valid after the pivot.
 - Docker Desktop must be running before Phase 1, block 7 (the gate's sandbox container).
+- Squid is approved (2027-01-01) as the only way out for the agents and the only holder of the
+  API key at run time. It is blocks 7A and 7B, built with a fake key before the first paid call.
 - Public incident research backing the fault taxonomy: `docs/research/public-incidents.md`.
