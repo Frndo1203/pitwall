@@ -1,7 +1,7 @@
 # Pitwall: design
 
-Status: approved (2027-01-01), except the two questions still open at the end of "Author
-decisions". It replaces the design approved on 2026-10-25, which stays in the git history.
+Status: approved (2027-01-01). It replaces the design approved on 2026-10-25, which stays in the
+git history.
 
 ## What it is
 
@@ -383,7 +383,8 @@ blocked the internet and DNS but still reached a service on the machine through 
 address, as [Docker
 documents](https://docs.docker.com/reference/cli/docker/network/create/). Adding
 `gateway_mode_ipv4=isolated` closed it. Both inner networks use the two settings. IPv6 stays
-off; it was not proven, because the test machine has no IPv6 route.
+off, and block 7A tests that it is off. Blocking IPv6 was not proven, because the test machine has
+no IPv6 route.
 
 **Which Squid.** `ssl_bump`, the interception feature, needs the Debian package `squid-openssl`.
 Version 7.8 is the current stable release. Debian 13 still ships 6.13, so the image uses Debian
@@ -419,12 +420,11 @@ not count tokens or read the model name. Two independent locks do:
 | Lock | Limit | If our code has a bug |
 |---|---|---|
 | Coordinator | US$ 0.50 per incident and US$ 100 a month, or less. Reserves the worst case before each call, retries included; checks model and `max_tokens` | does not hold |
-| [Workspace limit](https://platform.claude.com/docs/en/manage-claude/workspaces) in the Claude Console, on a workspace and key used only by Pitwall | monthly, set by the author (question 12, still open) | holds: Anthropic enforces it |
+| [Workspace limit](https://platform.claude.com/docs/en/manage-claude/workspaces) in the Claude Console, on a workspace and key used only by Pitwall | monthly, set by the author before block 8 | holds: Anthropic enforces it |
 
 The US$ 0.50 has only the first lock. The second one limits the damage to the month.
 
-**Nothing secret in the public repo.** The four checks below wait for the author's yes
-(question 14). The repo gets `squid.conf`, which has rules and no
+**Nothing secret in the public repo.** The repo gets `squid.conf`, which has rules and no
 values: the line with the key is a file that exists only in Squid's memory. Local settings live in
 `~/.config/pitwall/`, outside the repo folder; the repo has a template without values.
 
@@ -469,6 +469,7 @@ approval button, one more reason to keep the agents away from it.
 **Tests**, always with a fake key and a fake server:
 
 - every row of the attack table, and the gateway address from both inner networks
+- IPv6 is off in both inner networks and in the containers attached to them
 - the key is absent from the agents' environment, files, logs and recordings, and from Squid's log
   and error pages
 - a call that could pass a limit is not sent, and two calls at once cannot share the last of it
@@ -700,18 +701,13 @@ Approved on 2027-01-01.
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |
 | 10 | What moves later | MCP servers to Phase 3, RAG and the judge to Phase 5 |
 | 11 | How the agents reach the Anthropic API | through Squid, which adds the key; blocks 7A and 7B, before any paid call |
-| 13 | Agents and GitHub in Phase 2 | read only, through Squid; only the publisher pushes, after the gate |
+| 12 | A Pitwall-only workspace in the Claude Console | yes, with its own key and monthly limit; the author creates it before block 8 |
+| 13 | Agents and GitHub in Phase 2 | read only, through Squid; only the publisher pushes, after the gate. Reviewed in Phase 2: if the agents do not need to read, they get no access |
+| 14 | Secret checks on commit, push and CI | yes, before the first push of the `pivot-agent-thread` branch |
 
-The author approved 11 and 13 from a drawing of the architecture. Two details were not in it,
-and were added here as consequences: the gate runs on the Mac, outside the agents' network, and
-Squid's CA is created in its memory at every start.
-
-Waiting for the author:
-
-| # | Question | Recommendation |
-|---|---|---|
-| 12 | A Pitwall-only workspace in the Claude Console, with its own key and a monthly limit | yes; the author creates it before block 8 |
-| 14 | Secret checks on commit, push and CI | yes, before the first push of this branch; it needs no extra block |
+The author approved 11 and 13 from a drawing of the architecture. Two details were not in it and
+were accepted afterwards: the gate runs on the Mac, outside the agents' network, and Squid's CA is
+created in its memory at every start.
 
 ## Non-goals
 

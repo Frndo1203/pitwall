@@ -30,7 +30,10 @@ Docker and Airflow 3 as their blocks need them.
 - `src/pitwall` never imports `pitwall_lab`. The agents must not reach labels or the injector.
 - The words "fault" and "inject", template names and labels never appear in a bundle, a
   prompt or a message from code.
-- Code, docs and commits in English. No Co-Authored-By trailer. No push.
+- Code, docs and commits in English. No Co-Authored-By trailer.
+- The author approved the push, pull request and merge of everything up to Block 1, once the secret
+  checks are in place and clean. Later blocks stay local until the author says otherwise. Never use
+  `git push --mirror`.
 - Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
   check-your-understanding question. Split a block that outgrows this.
 
@@ -270,7 +273,8 @@ author.
 - [ ] **Step 2:** Write failing integration tests, one per row of the attack table in `DESIGN.md`, plus:
   neither inner network reaches the internet, DNS or the Mac through the gateway address; the fake key is
   absent from replies, error pages, logs, `docker inspect`, `docker export` and the CA volume; Squid
-  refuses to start without a key.
+  refuses to start without a key; IPv6 is off in both inner networks (`EnableIPv6` is false, and a container
+  on each has no IPv6 address except loopback).
 - [ ] **Step 3:** Implement. Debian testing with a fixed digest and `squid-openssl` 7.8 or later 7.x. Squid runs
   without root, capabilities or a writable disk. It deletes the agent's auth headers before adding the
   key, and logs only time, method, address, status and size.
@@ -305,8 +309,8 @@ First paid block. It starts only with the tests of Blocks 7A and 7B green. Ask f
 secure card and store it in the Keychain, where Block 7B already reads the fake one. Confirm the model and its
 current price with the author before the first call.
 
-Open items, to settle with the author before this block: a workspace used only by Pitwall, with its own
-key and monthly limit (question 12 of the design, not approved yet); the real monthly limit of the
+Before this block the author creates a workspace used only by Pitwall, with its own key and monthly
+limit (question 12 of the design, approved). Still to check with the author: the real monthly limit of the
 key (the author believes it is US$ 100, unconfirmed); and whether other uses count toward it. If they
 do, the `per_month` cap below must be lower than what those uses leave.
 
