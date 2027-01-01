@@ -42,8 +42,8 @@ def repo(tmp_path: Path) -> Path:
     ok(tmp_path, "init", "--bare", "-b", "main", "remote.git")
     clone = tmp_path / "clone"
     ok(tmp_path, "init", "-b", "main", "clone")
-    shutil.copytree(REPO / ".githooks", clone / ".githooks")
-    ok(clone, "config", "core.hooksPath", ".githooks")
+    # The same copy that the README tells people to make.
+    shutil.copytree(REPO / ".githooks", clone / ".git" / "hooks", dirs_exist_ok=True)
     ok(clone, "config", "user.name", "Test")
     ok(clone, "config", "user.email", "test@example.com")
     ok(clone, "remote", "add", "origin", "../remote.git")
@@ -68,7 +68,7 @@ def test_commit_with_a_key_is_refused_and_the_key_is_not_printed(repo: Path) -> 
 
     assert result.returncode != 0
     assert "settings.py" in result.stdout + result.stderr
-    assert key not in result.stdout + result.stderr
+    assert key[:30] not in result.stdout + result.stderr
     assert ok(repo, "rev-parse", "HEAD") == before
 
 
@@ -76,6 +76,56 @@ def test_an_allow_comment_does_not_hide_a_key(repo: Path) -> None:
     (repo / "settings.py").write_text(f'KEY = "{fake_key()}"  # gitleaks:' + "allow\n")
     ok(repo, "add", "-A")
     assert git(repo, "commit", "-m", "add settings").returncode != 0
+
+
+# gitleaks alone misses every one of these.
+HIDDEN = {
+    "followed by a comma": ("list.txt", "{key},x\n", "utf-8"),
+    "escaped JSON": ("reply.json", '"{{\\"x-api-key\\":\\"{key}\\"}}"\n', "utf-8"),
+    "file type gitleaks skips": ("drawing.svg", "{key}\n", "utf-8"),
+    "UTF-16 file": ("notes.txt", "{key}\n", "utf-16"),
+    "NUL byte": ("dump.bin", "\0{key}\n", "utf-8"),
+}
+
+
+@pytest.mark.parametrize("name, text, encoding", HIDDEN.values(), ids=HIDDEN.keys())
+def test_a_hidden_key_is_refused(repo: Path, name: str, text: str, encoding: str) -> None:
+    (repo / name).write_bytes(text.format(key=fake_key()).encode(encoding))
+    ok(repo, "add", "-A")
+    assert git(repo, "commit", "-m", "add file").returncode != 0
+
+    ok(repo, "commit", "-m", "add file", "--no-verify")
+    assert git(repo, "push").returncode != 0
+
+
+@pytest.mark.parametrize("setup", ["color", "attributes"])
+def test_git_settings_do_not_blind_gitleaks(repo: Path, setup: str) -> None:
+    if setup == "color":
+        ok(repo, "config", "color.ui", "always")
+    else:
+        commit(repo, ".gitattributes", "*.py -diff\n")
+    # A GitHub token, which only gitleaks looks for.
+    token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+    (repo / "settings.py").write_text(f'TOKEN = "{token}"\n')
+    ok(repo, "add", "-A")
+    assert git(repo, "commit", "-m", "add settings").returncode != 0
+
+    ok(repo, "commit", "-m", "add settings", "--no-verify")
+    assert git(repo, "push").returncode != 0
+
+
+def test_push_to_another_address_checks_what_the_first_one_has(repo: Path, tmp_path: Path) -> None:
+    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+    ok(repo, "push", "--no-verify")
+    ok(tmp_path, "init", "--bare", "-b", "main", "public.git")
+    ok(repo, "remote", "set-url", "origin", "../public.git")
+
+    assert git(repo, "push", "origin", "main").returncode != 0
+
+
+def test_push_refuses_a_key_in_a_tag_message(repo: Path) -> None:
+    ok(repo, "tag", "-a", "v1", "-m", f"key {fake_key()}")
+    assert git(repo, "push", "origin", "v1").returncode != 0
 
 
 def test_push_refuses_a_key_that_a_later_commit_removed(repo: Path) -> None:
@@ -98,13 +148,14 @@ def test_push_refuses_a_key_typed_while_merging(repo: Path) -> None:
     assert git(repo, "push").returncode != 0
 
 
-def test_push_checks_every_ref_it_sends(repo: Path) -> None:
+@pytest.mark.parametrize("order", [("a-dirty", "b-clean"), ("b-clean", "a-dirty")])
+def test_push_checks_every_ref_it_sends(repo: Path, order: tuple[str, str]) -> None:
     ok(repo, "switch", "-c", "a-dirty")
     commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
     ok(repo, "switch", "-c", "b-clean", "main")
     commit(repo, "clean.txt", "clean\n")
 
-    assert git(repo, "push", "origin", "a-dirty", "b-clean").returncode != 0
+    assert git(repo, "push", "origin", *order).returncode != 0
 
 
 def test_clean_commit_push_and_branch_deletion_pass(repo: Path) -> None:

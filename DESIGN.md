@@ -439,12 +439,15 @@ in this order:
 | When | Check | Stops the push? |
 |---|---|---|
 | Commit | [`gitleaks`](https://github.com/gitleaks/gitleaks) on the staged changes | yes, before the commit exists |
-| Push | `gitleaks` on every commit about to leave | yes; also covers a commit made with `--no-verify` |
+| Push | `gitleaks` on everything about to leave | yes; also covers a commit made with `--no-verify`, and reads the whole history of each ref |
 | Arrival at GitHub | [push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection), already on in this repo; it knows Anthropic keys | yes, and it does not depend on this Mac |
 | CI | `gitleaks` on the full history | **no** |
 
-`gitleaks` 8.30.1 answers "no leaks found" when git fails halfway through reading the history. So each
-check first makes git read the same changes alone, and stops if that fails.
+Next to `gitleaks` runs a plain search for Anthropic keys. An independent review got invented keys past
+`gitleaks` alone: followed by a comma, inside escaped JSON, in an `.svg` or in a UTF-16 file.
+`gitleaks` also answers "no leaks found" when git fails halfway through reading the history, so git
+reads the same changes alone first. The hooks are copied into `.git/hooks`, because
+a hooks folder inside the checkout does not exist on older branches.
 
 CI runs after the push, when a secret in a public repo is already public. So it is an alarm, not a
 barrier, and the local hooks are what protect. They are plain scripts in the repo, they fail when
