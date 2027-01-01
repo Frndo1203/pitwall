@@ -143,6 +143,10 @@ examples/threads/       # scripted threads
 `acme/ingestion/acme_ingestion/{http_client,contracts,extract}.py`, `tests/test_mock_api.py`,
 `tests/acme/test_extract.py`
 
+To settle when this block starts: the generator writes all days at once, so the API must not serve days
+that have not happened yet, or the received count of a day would include later rows. Two invoices can share
+an `updated_at`, so the cursor also needs `id`.
+
 **Interfaces:**
 - Consumes: the files of Block 2.
 - Produces:

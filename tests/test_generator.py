@@ -1,5 +1,7 @@
 """What the rest of the lab relies on: same seed, same bytes, and data that makes sense."""
 
+import hashlib
+import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +26,27 @@ def test_same_seed_identical_files(tmp_path: Path) -> None:
     simulate(42, 7, START).write(tmp_path / "a")
     simulate(42, 7, START).write(tmp_path / "b")
     assert files(tmp_path / "a") == files(tmp_path / "b")
+
+
+def test_output_of_one_seed_is_pinned(tmp_path: Path) -> None:
+    """Two runs in one process can agree by luck. A saved hash also covers other processes.
+
+    Changing the generator on purpose changes this hash, and every saved incident with it.
+    """
+    simulate(42, 7, START).write(tmp_path)
+    digest = hashlib.sha256()
+    for name, content in sorted(files(tmp_path).items()):
+        digest.update(name.encode() + content)
+    assert digest.hexdigest() == "18211d7989a199461a498cce9f091c00bb3c883e19396c6ce9ddf08f565fbfc3"
+
+
+def test_files_hold_exactly_the_simulated_rows(tmp_path: Path) -> None:
+    state = simulate(42, 7, START)
+    state.write(tmp_path)
+    for day, entities in state.days.items():
+        for (source, entity), records in entities.items():
+            text = (tmp_path / "sources" / source / entity / f"{day}.jsonl").read_text()
+            assert [json.loads(line) for line in text.splitlines()] == records
 
 
 def test_different_seed_differs(tmp_path: Path) -> None:
@@ -66,6 +89,13 @@ def test_every_customer_has_one_account(seed: int) -> None:
 
 
 @pytest.mark.parametrize("seed", range(20))
+def test_an_account_exists_before_its_customer(seed: int) -> None:
+    created = {account["id"]: account["updated_at"] for account in rows(seed, "crm", "accounts")}
+    for customer in rows(seed, "billing", "customers"):
+        assert created[customer["crm_account_id"]] < customer["updated_at"]
+
+
+@pytest.mark.parametrize("seed", range(20))
 def test_every_invoice_has_a_customer(seed: int) -> None:
     created = {c["id"]: c["updated_at"] for c in rows(seed, "billing", "customers")}
     for invoice in rows(seed, "billing", "invoices"):
@@ -75,7 +105,7 @@ def test_every_invoice_has_a_customer(seed: int) -> None:
 @pytest.mark.parametrize("seed", range(20))
 def test_every_day_has_invoices(seed: int) -> None:
     for day in simulate(seed, 7, START).days.values():
-        assert day["billing", "invoices"]
+        assert 30 <= len(day["billing", "invoices"]) <= 50
 
 
 @pytest.mark.parametrize("seed", range(20))
@@ -104,5 +134,12 @@ def test_fields_and_ids() -> None:
 def test_money_is_whole_cents() -> None:
     for invoice in rows(42, "billing", "invoices"):
         assert type(invoice["amount"]) is int and type(invoice["tax_amount"]) is int
-        assert 0 < invoice["tax_amount"] < invoice["amount"]
-        assert invoice["currency"] in {"USD", "EUR", "BRL"}
+        assert 4_900 <= invoice["amount"] <= 129_000
+        assert invoice["tax_amount"] * 10 == invoice["amount"]
+
+
+def test_invoices_vary() -> None:
+    invoices = rows(42, "billing", "invoices")
+    assert {invoice["currency"] for invoice in invoices} == {"USD", "EUR", "BRL"}
+    assert len({invoice["customer_id"] for invoice in invoices}) > 20
+    assert len({invoice["amount"] for invoice in invoices}) > 100
