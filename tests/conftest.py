@@ -6,9 +6,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pitwall_lab.generator import simulate
+from pitwall_lab.incident import run_clean_days
 from pitwall_lab.mock_api import create_app
 
 START = date(2026, 1, 1)
+
+
+@pytest.fixture(scope="session")
+def clean_lab(tmp_path_factory) -> Path:
+    """Six clean days of an incident with seed 7, once. Each test changes its own copy."""
+    lab = tmp_path_factory.mktemp("incident") / "lab"
+    run_clean_days(lab, seed=7)
+    return lab
 
 
 @pytest.fixture
