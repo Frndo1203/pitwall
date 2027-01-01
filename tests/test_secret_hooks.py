@@ -52,6 +52,13 @@ def repo(tmp_path: Path) -> Path:
     return clone
 
 
+def install_command() -> str:
+    """The command that README.md tells people to run."""
+    readme = (REPO / "README.md").read_text()
+    [command] = [line for line in readme.splitlines() if line.startswith(("cp ", "git config "))]
+    return command
+
+
 def commit(repo: Path, name: str, text: str, *options: str) -> None:
     (repo / name).write_text(text)
     ok(repo, "add", "-A")
@@ -121,6 +128,36 @@ def test_push_to_another_address_checks_what_the_first_one_has(repo: Path, tmp_p
     ok(repo, "remote", "set-url", "origin", "../public.git")
 
     assert git(repo, "push", "origin", "main").returncode != 0
+
+
+@pytest.mark.parametrize("place", ["branch", "worktree"])
+def test_hooks_run_on_an_old_branch_without_their_folder(tmp_path: Path, place: str) -> None:
+    ok(tmp_path, "init", "--bare", "-b", "main", "remote.git")
+    ok(tmp_path, "init", "-b", "old", "clone")
+    clone = tmp_path / "clone"
+    ok(clone, "config", "user.name", "Test")
+    ok(clone, "config", "user.email", "test@example.com")
+    ok(clone, "remote", "add", "origin", "../remote.git")
+    commit(clone, "README.md", "hello\n")
+    ok(clone, "switch", "-c", "main")
+    shutil.copytree(REPO / ".githooks", clone / ".githooks")
+    ok(clone, "add", "-A")
+    ok(clone, "commit", "-m", "add hooks")
+    subprocess.run(install_command(), shell=True, cwd=clone, check=True)
+    if place == "branch":
+        ok(clone, "switch", "old")
+        old = clone
+    else:
+        old = tmp_path / "old"
+        ok(clone, "worktree", "add", str(old), "old")
+    assert not (old / ".githooks").exists()
+
+    (old / "settings.py").write_text(f'KEY = "{fake_key()}"\n')
+    ok(old, "add", "-A")
+    assert git(old, "commit", "-m", "add settings").returncode != 0
+
+    ok(old, "commit", "-m", "add settings", "--no-verify")
+    assert git(old, "push", "origin", "old").returncode != 0
 
 
 def test_push_refuses_a_key_in_a_tag_message(repo: Path) -> None:
