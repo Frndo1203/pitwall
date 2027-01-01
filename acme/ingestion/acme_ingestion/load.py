@@ -56,6 +56,7 @@ def _load_entity(
     con.execute(f"create table if not exists {table} (ds date)")
     for name, kind in columns.items():
         con.execute(f"alter table {table} add column if not exists {_quote(name)} {kind}")
+    _check_types(con, table, rows)
     con.execute(f"delete from {table} where ds = ?", [ds])
     if rows:
         names = ", ".join(["ds", *map(_quote, columns)])
@@ -82,6 +83,18 @@ def _columns(source: str, entity: str, rows: list[dict[str, Any]]) -> dict[str, 
             if value is not None:
                 columns.setdefault(name, COLUMN_TYPES[type(value)])
     return columns
+
+
+def _check_types(con: duckdb.DuckDBPyConnection, table: str, rows: list[dict[str, Any]]) -> None:
+    """DuckDB converts on insert without a warning, for example 10.5 to 10 in a bigint column."""
+    types = {name: kind.lower() for name, kind, *_ in con.execute(f"describe {table}").fetchall()}
+    for row in rows:
+        for name, value in row.items():
+            if value is None:
+                continue
+            kind = COLUMN_TYPES[type(value)]
+            if kind != types[name] and (kind, types[name]) != ("bigint", "double"):
+                raise ValueError(f"{table}.{name}: the column is {types[name]}, got {kind}")
 
 
 def _quote(name: str) -> str:

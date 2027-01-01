@@ -56,7 +56,8 @@ def test_clean_week_is_green(clean_week) -> None:
 
 
 def test_times_are_in_utc_on_any_computer(lab: Path) -> None:
-    found = sql(lab, "select updated_at from analytics.fct_invoices order by id limit 1")[0][0]
+    query = "set timezone = 'Asia/Tokyo'; select updated_at from analytics.stg_invoices order by id limit 1"
+    found = sql(lab, query)[0][0]
     assert f"{found.isoformat()}+00:00" == source_rows(lab, WEEK[0])[0]["updated_at"]
 
 
@@ -133,6 +134,18 @@ def test_a_broken_model_is_reported(lab: Path, broken: str, failed: str) -> None
     assert build(lab, WEEK[-1]) == {failed}
 
 
+def test_a_check_that_did_not_run_is_a_failure(lab: Path) -> None:
+    """Without the model, dbt drops the check that reads it and still exits 0."""
+    (lab / "acme/dbt/models/fct_invoices.sql").unlink()
+    assert build(lab, WEEK[-1]) == CHECK
+
+
+def test_a_task_that_never_ends_is_a_failure(lab: Path, monkeypatch) -> None:
+    monkeypatch.setattr("pitwall_lab.pipeline.TASK_SECONDS", 3)
+    (lab / "acme/ingestion/acme_ingestion/load.py").write_text("while True: pass\n")
+    assert ingest(lab, DAY_8) == {"load"}
+
+
 def test_results_of_an_older_run_are_not_reported(lab: Path) -> None:
     sql(lab, "delete from raw._received")
     assert build(lab, WEEK[-1]) == CHECK
@@ -147,6 +160,7 @@ def test_acme_sees_no_other_environment_variable(lab: Path, monkeypatch) -> None
     assert ingest(lab, DAY_8) == set()
     log = (lab / "logs/2026-01-08/load.log").read_text()
     assert "PATH" in log and "do-not-pass-me" not in log
+    assert "'TZ': 'UTC'" in log  # a day must not depend on where the computer is
 
 
 def test_the_run_leaves_acmes_code_untouched(clean_week) -> None:

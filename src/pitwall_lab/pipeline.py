@@ -28,6 +28,7 @@ from pitwall_lab.mock_api import create_app
 
 ACME = Path(__file__).parents[2] / "acme"
 TOKENS = {"billing": "billing-token", "crm": "crm-token"}
+TASK_SECONDS = 120
 ENTITIES = [("billing", "invoices"), ("billing", "customers"), ("crm", "accounts")]
 
 
@@ -81,12 +82,15 @@ def build(work_dir: Path, ds: date) -> set[str]:
         "DBT_LOG_PATH": str(work_dir.resolve() / "logs"),
     }
     stopped = _run(work_dir, ds, "dbt_build", ["dbt.cli.main", *args], env)
-    if not stopped or not results.exists():
-        return stopped
-    nodes = json.loads(results.read_text())["results"]
+    if not results.exists():
+        return {"dbt_build"}
     # A unique_id is `<type>.<project>.<name>`.
-    failed = {n["unique_id"].split(".")[2] for n in nodes if n["status"] in ("error", "fail")}
-    return failed or stopped
+    nodes = json.loads(results.read_text())["results"]
+    status = {node["unique_id"].split(".")[2]: node["status"] for node in nodes}
+    failed = {name for name, result in status.items() if result in ("error", "fail")}
+    # If a model is gone, dbt drops the checks that read it and still exits 0.
+    checks = {path.stem for path in (work_dir / "acme" / "dbt" / "tests").glob("*.sql")}
+    return failed | (checks - status.keys()) or stopped
 
 
 def _load(work_dir: Path, ds: date) -> set[str]:
@@ -105,16 +109,22 @@ def _run(
         "PATH": os.environ["PATH"],
         "PYTHONPATH": str(work_dir.resolve() / "acme" / "ingestion"),
         "PYTHONDONTWRITEBYTECODE": "1",
+        "TZ": "UTC",
     }
     with log.open("w") as output:
-        done = subprocess.run(
-            [sys.executable, "-m", *module],
-            cwd=work_dir,
-            env=clean_env | (env or {}),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-        )
-    return set() if done.returncode == 0 else {task}
+        try:
+            subprocess.run(
+                [sys.executable, "-m", *module],
+                cwd=work_dir,
+                env=clean_env | (env or {}),
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                timeout=TASK_SECONDS,
+                check=True,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return {task}
+    return set()
 
 
 @contextmanager

@@ -79,6 +79,24 @@ def test_a_new_field_becomes_a_new_column(landing: Path) -> None:
     assert query(landing, "select count(*) from raw._dlq") == [(0,)]
 
 
+@pytest.mark.parametrize(
+    "change, error",
+    [
+        ({"tax_amount": 10.5}, "tax_amount: the column is bigint, got double"),
+        ({"tax_amount": "10"}, "tax_amount: the column is bigint, got varchar"),
+        ({"currency": 978}, "currency: the column is varchar, got bigint"),
+    ],
+    ids=["would be rounded", "would be converted", "a contract field"],
+)
+def test_a_value_of_another_type_is_refused(landing: Path, change: dict, error: str) -> None:
+    """DuckDB would convert it without a word: 10.5 to 10, or the number 978 to the text '978'."""
+    invoices(landing, [GOOD | {"tax_amount": 10}], [])
+    run_load(landing)
+    invoices(landing, [GOOD | {"tax_amount": 10} | change], [])
+    with pytest.raises(ValueError, match=error):
+        run_load(landing)
+
+
 def test_a_failed_load_changes_nothing(landing: Path) -> None:
     invoices(landing, [GOOD], [])
     run_load(landing)

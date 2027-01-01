@@ -243,6 +243,16 @@ lower that number, and `assert_invoices_complete` passes with rows lost. Proposa
 of `fct_invoices` with the source files. And `assert_invoices_complete` is the only dbt check so far, so check 4
 ("every other check passes") has nothing to run until there are more.
 
+Found in the review of Block 4, for this block:
+- Compare the values of `fct_invoices` with the source files too, not only the number of rows.
+- A replay after the next day has run stays red, because `fct_invoices` only takes rows newer than its latest.
+  So the gate and Release replay before the next day runs.
+- For the same reason, `rebuild_day` must delete the day from `fct_invoices` before it builds.
+- `replay` uses `contracts.py` only. A conversion written in `extract.py` does not reach the queued rows. Say so
+  in the Fixer's tool description.
+- The sandbox image holds only Acme's dependencies, and mounts only `acme/`, `landing/` and the warehouse. Today
+  Acme's code can import `pitwall_lab`.
+
 **Files:** Create `src/pitwall/gate.py`, `src/pitwall/patch_policy.py`, `src/pitwall_lab/{sandbox,scoring}.py`,
 `docker/sandbox.Dockerfile`, `tests/test_patch_policy.py`, `tests/integration/test_gate.py`
 
