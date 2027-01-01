@@ -414,6 +414,36 @@ file on the Mac's disk. With a fake key, it did not appear in `docker inspect`, 
 `docker export`. The cost is one command after each restart. The proxy logs time, incident,
 model, tokens, cost and status, never headers or bodies.
 
+**Nothing secret in the public repo.** The repo gets the proxy's code and
+`proxy.example.toml`, a template with field names and no real values. The real configuration
+lives in `~/.config/pitwall/`, outside the repo folder, and it holds limits and the name of the
+Keychain item, never the key. The key itself is never a file on the Mac, in the repo or out of it.
+
+Keeping it outside the folder matters more than `.gitignore`. T3 Code saves snapshots of
+uncommitted files as local git refs, so a key dropped in the folder could enter git without any
+commit. A normal push does not send those refs; `git push --mirror` would, so it is never used.
+
+As a second layer, `.gitignore` covers `.env.*`, `*.key`, `*.pem`, `secrets/`, `secrets.*` and
+`proxy.toml`, with exceptions for the `*.example.*` templates. Then four checks look for a secret,
+in this order:
+
+| When | Check | Stops the push? |
+|---|---|---|
+| Commit | [`gitleaks`](https://github.com/gitleaks/gitleaks) on the staged changes | yes, before the commit exists |
+| Push | `gitleaks` on every commit about to leave | yes; also covers a commit made with `--no-verify` |
+| Arrival at GitHub | [push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection), already on in this repo; it knows Anthropic keys | yes, and it does not depend on this Mac |
+| CI | `gitleaks` on the full history | **no** |
+
+CI runs after the push, when a secret in a public repo is already public. So it is an alarm, not a
+barrier, and the local hooks are what protect. They are plain scripts in the repo, they fail when
+`gitleaks` is missing, and its version is pinned. The tests create their fake keys while running, so
+no file needs an exception. If a key ever leaks, the first step is to revoke it in the Console.
+Cleaning the history comes after, because copies may exist.
+
+State on 2027-01-01, with `gitleaks` 8.30.1: nothing found in the 9 commits of this branch, in the
+local refs or in the working folder. The same version caught invented Anthropic, GitHub and Slack
+tokens in a throwaway repo. The scan runs again right before the first push of the branch.
+
 **GitHub, Phase 2.** The agents need no GitHub access: they work on a local copy of the repo. Only
 the publisher pushes, a separate process that the gate calls after a green run, on a network the
 agents cannot reach. Its fine-grained token covers one private repo, with write access to
@@ -439,6 +469,7 @@ away from it.
 - two calls at the same time cannot pass a limit that only has room for one
 - the ledger survives a proxy restart
 - no row of the network table gets out without the proxy
+- a commit and a push with a fake key are refused, also when `gitleaks` is not installed
 
 **What this does not solve.** An agent can still waste its own US$ 0.50. The proxy itself is
 trusted code and must stay small. Whoever controls Docker can read the key from the proxy, and
@@ -675,6 +706,7 @@ Waiting for the author:
 | 11 | Keys stay outside the agents, with a small reverse proxy | yes, as blocks 7A and 7B, before any paid call |
 | 12 | A Pitwall-only workspace in the Claude Console, with its own key and a monthly limit | yes; the author creates it before block 8 |
 | 13 | Agents and GitHub in Phase 2 | no access at all; only the publisher pushes |
+| 14 | Secret checks on commit, push and CI | yes, before the first push of this branch; it needs no extra block |
 
 ## Non-goals
 
