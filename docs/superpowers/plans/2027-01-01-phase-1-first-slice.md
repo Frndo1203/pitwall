@@ -203,16 +203,16 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
 - Consumes: `load_catalog`, `simulate`, `run_day`.
 - Produces: `FaultSpec(template: str, params: dict, seed: int, split: str)`;
   `prepare(spec: FaultSpec, work_dir: Path) -> date` runs 6 clean days and returns the failure day;
-  `apply(work_dir, params)` and `expected_failure(params) -> set[str]` per template. A run whose
+  `apply(work_dir, params, ds)` and `expected_failure(params) -> set[str]` per template. A run whose
   failed checks differ raises `InvalidIncident`.
 - Encodings: `amount` to string keeps cents (`12900` to `"12900"`); `currency` to integer uses ISO
   4217 numeric codes; `updated_at` to integer uses epoch seconds.
 
-- [ ] **Step 1:** Write failing tests: each of the 3 dev entries fails exactly
+- [x] **Step 1:** Write failing tests: each of the 3 dev entries fails exactly
   `expected_failure(params)`; extraction still exits 0; a parameter that changes nothing raises
   `InvalidIncident`.
-- [ ] **Step 2:** Implement. Acme's code is copied into `work_dir/acme` with its own git history.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: plant schema_mismatch_dlq`.
+- [x] **Step 2:** Implement. Acme's code is copied into `work_dir/acme` with its own git history.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: plant schema_mismatch_dlq`.
 
 ### Block 6: Frozen evidence bundle
 

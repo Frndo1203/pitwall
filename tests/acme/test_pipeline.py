@@ -18,7 +18,7 @@ CHECK = {"assert_invoices_complete"}
 @pytest.fixture(scope="module")
 def clean_week(tmp_path_factory) -> tuple[Path, list[DayResult]]:
     work_dir = tmp_path_factory.mktemp("week") / "lab"
-    create_lab(work_dir, seed=42, days=8, start=WEEK[0])
+    create_lab(work_dir, seed=42, days=9, start=WEEK[0])
     return work_dir, [run_day(work_dir, day) for day in WEEK]
 
 
@@ -43,6 +43,15 @@ def change_amount_to_string(lab: Path) -> None:
     change |= {"type": "string", "effective_from": str(DAY_8)}
     path = lab / "source_systems" / "config" / "source_behavior.json"
     path.write_text(json.dumps({"field_types": [change]}))
+
+
+def accept_amount_as_text(lab: Path) -> None:
+    """The fix that an engineer would write."""
+    contracts = lab / "acme/ingestion/acme_ingestion/contracts.py"
+    loop = "    for row in rows:\n"
+    convert = '        if str(row.get("amount")).isdigit():\n            row = row | {"amount": int(row["amount"])}\n'
+    assert contracts.read_text().count(loop) == 1
+    contracts.write_text(contracts.read_text().replace(loop, loop + convert))
 
 
 def test_clean_week_is_green(clean_week) -> None:
@@ -97,17 +106,26 @@ def test_a_day_sent_to_the_dlq_is_red_until_the_fix_and_the_replay(lab: Path) ->
     assert sql(lab, "select count(*) from raw._dlq") == [(received,)]
     assert sql(lab, "select count(*) from analytics.fct_invoices where ds = '2026-01-08'") == [(0,)]
 
-    contracts = lab / "acme/ingestion/acme_ingestion/contracts.py"
-    loop = "    for row in rows:\n"
-    convert = '        if str(row.get("amount")).isdigit():\n            row = row | {"amount": int(row["amount"])}\n'
-    assert contracts.read_text().count(loop) == 1
-    contracts.write_text(contracts.read_text().replace(loop, loop + convert))
+    accept_amount_as_text(lab)
     assert build(lab, DAY_8) == CHECK  # the fix alone does not bring the day back
     assert replay(lab, "billing", "invoices", DAY_8) == set()
     assert build(lab, DAY_8) == set()
     amounts = sql(lab, "select amount from analytics.fct_invoices where ds = '2026-01-08' order by id")
     assert amounts == [(row["amount"],) for row in source_rows(lab, DAY_8)]
     assert sql(lab, "select count(*) from raw._dlq") == [(0,)]
+
+
+def test_a_replay_after_the_next_day_stays_red(lab: Path) -> None:
+    """`fct_invoices` only takes rows newer than its latest, and day 9 is already in it."""
+    change_amount_to_string(lab)
+    run_day(lab, DAY_8)
+    accept_amount_as_text(lab)
+    assert run_day(lab, date(2026, 1, 9)).failed == CHECK  # day 9 is fine, day 8 is still missing
+    assert replay(lab, "billing", "invoices", DAY_8) == set()
+    assert build(lab, DAY_8) == CHECK
+    received = len(source_rows(lab, DAY_8))
+    assert sql(lab, "select count(*) from raw.billing__invoices where ds = '2026-01-08'") == [(received,)]
+    assert sql(lab, "select count(*) from analytics.fct_invoices where ds = '2026-01-08'") == [(0,)]
 
 
 def test_running_a_day_again_changes_nothing(lab: Path) -> None:
