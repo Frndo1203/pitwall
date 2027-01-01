@@ -3,13 +3,15 @@
 import json
 import re
 import shutil
+import sys
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from pitwall.evidence import Evidence
 from pitwall_lab import incident
-from pitwall_lab.bundle import bundle_hash, save_incident, snapshot
+from pitwall_lab.bundle import _clean, _dlq, _without_run, bundle_hash, save_incident, snapshot
 from pitwall_lab.incident import FaultSpec
 from pitwall_lab.label import Label, load_catalog, make_label
 
@@ -43,8 +45,10 @@ def text_of(bundle: Path) -> str:
 
 
 def test_same_seed_same_hash(saved: dict[str, Path], tmp_path: Path) -> None:
-    """A second incident, built from nothing in another folder."""
-    lab = tmp_path / "a folder with another name"
+    """A second incident, built from nothing in another folder, behind a link and with an accent."""
+    (tmp_path / "José").mkdir()
+    (tmp_path / "link").symlink_to("José")
+    lab = tmp_path / "link" / "lab"
     incident.create(spec(DEV[0]), lab)
     snapshot(lab, tmp_path / "bundle")
     first = saved[DEV[0]["field"]] / "bundle"
@@ -76,7 +80,7 @@ def test_bundle_has_no_label_words(saved: dict[str, Path]) -> None:
     words = ["fault", "inject", "planted", "label", "pitwall", "mock", "simulat", "expected_fix", "origin_layer"]
     words += [template.id for template in CATALOG] + [template.category for template in CATALOG]
     for folder in saved.values():
-        text = text_of(folder / "bundle").lower().replace('columns.setdefault', "")
+        text = text_of(folder / "bundle").lower()
         assert [word for word in words if word in text] == []
 
 
@@ -110,6 +114,64 @@ def test_the_cause_can_be_found_in_the_bundle(saved: dict[str, Path]) -> None:
     before = [json.loads(row) for row in evidence.read("warehouse/previous_day_samples.jsonl").splitlines()]
     amounts = [row["record"]["amount"] for row in before if row["table"] == "raw.billing__invoices"]
     assert len(amounts) == 10 and {type(amount) for amount in amounts} == {int}
+
+
+def test_the_queue_has_a_fixed_order() -> None:
+    with duckdb.connect() as con:
+        con.execute("create schema raw")
+        con.execute("create table raw._dlq (source varchar, entity varchar, ds date, error varchar, record varchar)")
+        for number in (3, 1, 2):
+            row = json.dumps({"id": number})
+            con.execute("insert into raw._dlq values ('crm', 'accounts', '2026-01-08', 'bad', ?)", [row])
+        assert [row["record"]["id"] for row in _dlq(con, "2026-01-08")] == [1, 2, 3]
+
+
+def test_the_log_of_a_failed_task_shows_no_folder_of_the_computer(tmp_path: Path) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to("real")
+    log = (
+        "<frozen runpy>:128: RuntimeWarning: 'dbt.cli.main' found in sys.modules\n"
+        f'File "{tmp_path.resolve()}/real/acme/load.py", line 3\n'
+        f'File "{tmp_path}/link/acme/load.py", line 3\n'
+        f'File "{sys.prefix}/lib/httpx.py", line 9\n'
+        "404 for http://127.0.0.1:61234/invoices\n"
+    )
+    assert _clean(log, tmp_path / "link") == (
+        'File "/srv/acme/acme/load.py", line 3\n'
+        'File "/srv/acme/acme/load.py", line 3\n'
+        'File "/usr/lib/httpx.py", line 9\n'
+        "404 for http://source-api/invoices\n"
+    )
+
+
+def test_a_folder_inside_the_other_is_replaced_whole(tmp_path: Path, monkeypatch) -> None:
+    """On macOS, /var/lab is a link to /private/var/lab."""
+    monkeypatch.setattr(Path, "resolve", lambda self: Path(f"/private{self}"))
+    assert _clean("/private/var/lab/a /var/lab/b", Path("/var/lab")) == "/srv/acme/a /srv/acme/b"
+
+
+def test_a_column_named_like_a_run_detail_stays() -> None:
+    node = {"created_at": 1.5, "columns": {"created_at": {"data_type": "date"}}}
+    assert _without_run(node) == {"columns": {"created_at": {"data_type": "date"}}}
+
+
+def test_a_day_that_stopped_before_dbt_has_no_results_of_another_day(clean_lab: Path, tmp_path: Path) -> None:
+    lab = Path(shutil.copytree(clean_lab, tmp_path / "lab"))
+    (lab / "source_systems/sources/crm/accounts").rename(lab / "gone")
+    assert incident.run_day(lab, incident.FAILURE_DAY).failed == {"extract_crm_accounts"}
+    snapshot(lab, tmp_path / "bundle")
+    evidence = Evidence(tmp_path / "bundle")
+    assert not [file for file in evidence.list_files() if file.startswith("dbt/")]
+    assert evidence.contains("warehouse/table_counts.json", '"raw.crm__accounts 2026-01-08": 0')
+
+
+def test_git_reads_acmes_history_whatever_the_caller_has_set(clean_lab: Path, tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "config").write_text("[core]\n\tabbrev = 12\n")
+    monkeypatch.setenv("GIT_DIR", str(Path(__file__).parents[1] / ".git"))  # git sets it when it runs a hook
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "config"))
+    snapshot(clean_lab, tmp_path / "bundle")
+    log = Evidence(tmp_path / "bundle").read("git/acme.log")
+    assert re.match("[0-9a-f]{7} Acme Data 2026-01-01 Daily pipeline\n", log)
 
 
 def test_a_frozen_bundle_is_never_rewritten(saved: dict[str, Path], clean_lab: Path) -> None:

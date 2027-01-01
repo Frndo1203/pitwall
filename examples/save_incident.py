@@ -20,6 +20,5 @@ with tempfile.TemporaryDirectory() as folder:
     save_incident(spec, template, Path(folder, "lab"), out)
 
 print(f"{day} failed as expected. Hash {bundle_hash(out / 'bundle')[:16]}\n")
-evidence = Evidence(out / "bundle")
-for file in evidence.list_files():
-    print(f"{len(evidence.read(file, limit=10**9)):8} characters  {file}")
+for file in Evidence(out / "bundle").list_files():
+    print(f"{(out / 'bundle' / file).stat().st_size:8} bytes  {file}")

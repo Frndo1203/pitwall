@@ -7,7 +7,6 @@ durations, run ids, folders, ports) is removed.
 import hashlib
 import json
 import re
-import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -15,7 +14,7 @@ from typing import Any
 
 import duckdb
 
-from pitwall_lab.incident import FaultSpec
+from pitwall_lab.incident import FaultSpec, git
 from pitwall_lab.label import FaultTemplate, make_label
 
 DLQ_ROWS = 50
@@ -32,7 +31,7 @@ NOISE = [
 ]
 # Parts of dbt's files that describe the run or the computer, not the pipeline.
 RUN_KEYS = {"created_at", "generated_at", "invocation_id", "invocation_started_at", "user_id", "run_started_at"}
-RUN_KEYS |= {"timing", "thread_id", "execution_time", "elapsed_time", "args", "env", "adapter_response"}
+RUN_KEYS |= {"timing", "thread_id", "execution_time", "elapsed_time", "args", "env"}
 RUN_KEYS |= {"extra_ctes", "extra_ctes_injected"}  # dbt's own notes while it compiles
 
 
@@ -61,20 +60,19 @@ def snapshot(work_dir: Path, bundle_dir: Path) -> None:
         ("run_results.json", ("metadata", "results")),
     ):
         path = work_dir / "dbt_target" / name
-        if path.exists():  # dbt may not have run
+        if (work_dir / "logs" / ds / "dbt_build.log").exists() and path.exists():  # else, of an older day
             content = json.loads(path.read_text(encoding="utf-8"))
             write(f"dbt/{name}", _json(_without_run({key: content[key] for key in keys})))
 
     with duckdb.connect(work_dir / "warehouse.duckdb", read_only=True) as con:
         tables = _columns(con)
         write("warehouse/information_schema.json", _json(tables))
-        write("warehouse/table_counts.json", _json(_counts(con, tables)))
+        write("warehouse/table_counts.json", _json(_counts(con, tables, ds)))
         write("warehouse/dlq_samples.jsonl", _jsonl(_dlq(con, ds)))
         write("warehouse/previous_day_samples.jsonl", _jsonl(_previous_day(con, tables, ds)))
 
-    history = ["git", "log", "--no-color", "--date=short", "--format=%h %an %ad %s", "--name-status"]
-    done = subprocess.run(history, cwd=work_dir / "acme", capture_output=True, text=True, check=True)
-    write("git/acme.log", done.stdout)
+    history = ["--no-color", "--abbrev=7", "--date=short", "--format=%h %an %ad %s", "--name-status"]
+    write("git/acme.log", git(work_dir / "acme", "log", *history))
 
 
 def bundle_hash(bundle_dir: Path) -> str:
@@ -86,7 +84,8 @@ def bundle_hash(bundle_dir: Path) -> str:
 
 
 def _clean(text: str, work_dir: Path) -> str:
-    for folder in {str(work_dir.resolve()), str(work_dir.absolute())}:
+    # The longer path first, because it can contain the other: /private/var/lab and /var/lab.
+    for folder in sorted({str(work_dir.resolve()), str(work_dir.absolute())}, key=len, reverse=True):
         text = text.replace(folder, "/srv/acme")
     for folder in (sys.prefix, sys.base_prefix):  # in the traceback of a failed task
         text = text.replace(folder, "/usr")
@@ -97,7 +96,7 @@ def _clean(text: str, work_dir: Path) -> str:
 
 def _without_run(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: _without_run(item) for key, item in value.items() if key not in RUN_KEYS}
+        return {key: item if key == "columns" else _without_run(item) for key, item in value.items() if key not in RUN_KEYS}
     if isinstance(value, list):
         return [_without_run(item) for item in value]
     return value
@@ -115,17 +114,18 @@ def _columns(con: duckdb.DuckDBPyConnection) -> dict[str, dict[str, str]]:
     return tables
 
 
-def _counts(con: duckdb.DuckDBPyConnection, tables: dict[str, Any]) -> dict[str, int]:
+def _counts(con: duckdb.DuckDBPyConnection, tables: dict[str, Any], ds: str) -> dict[str, int]:
     """Rows per table and day, one per line. A day without rows is a 0, not a missing line."""
     counts = {}
     for table in tables:
         if table == "raw._received":
             continue  # its rows are counts themselves
         rows = con.execute(
-            f"""select d.ds, count(t.ds) from (select distinct ds from raw._received) d
-                left join {table} t using (ds) group by d.ds order by d.ds"""
+            f"""select d.ds, count(t.ds) from (select ds from raw._received union select ?::date) d
+                left join {table} t using (ds) group by d.ds order by d.ds""",
+            [ds],
         ).fetchall()
-        counts |= {f"{table} {ds}": count for ds, count in rows}
+        counts |= {f"{table} {day}": count for day, count in rows}
     return counts
 
 
@@ -158,8 +158,8 @@ def _previous_day(con: duckdb.DuckDBPyConnection, tables: dict[str, Any], ds: st
 
 
 def _json(value: Any) -> str:
-    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> str:
-    return "".join(json.dumps(row) + "\n" for row in rows)
+    return "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)

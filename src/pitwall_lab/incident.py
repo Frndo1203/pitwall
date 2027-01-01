@@ -72,14 +72,21 @@ def start_history(folder: Path) -> None:
     moment = f"{START - timedelta(days=1)}T12:00:00+00:00"
     who = {"NAME": "Acme Data", "EMAIL": "data@acme.example", "DATE": moment}
     env = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in who.items()}
-    # No settings or hooks of this computer, which could change the commit or refuse it.
-    env |= {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
     for args in (
         ["init", "--quiet", "--template=", "--initial-branch=main", "--object-format=sha1"],
         ["add", "--all"],
         ["commit", "--quiet", "--message", "Daily pipeline"],
     ):
-        subprocess.run(["git", *args], cwd=folder, env=env, check=True)
+        git(folder, *args, env=env)
+
+
+def git(folder: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    """Without the settings, hooks or variables of this computer, which could point to another repository."""
+    clean_env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    done = subprocess.run(
+        ["git", *args], cwd=folder, env=clean_env | (env or {}), stdout=subprocess.PIPE, text=True, check=True
+    )
+    return done.stdout
 
 
 def _names(failed: set[str]) -> str:

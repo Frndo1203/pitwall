@@ -51,6 +51,13 @@ def test_finds_only_the_exact_quote(evidence: Evidence) -> None:
     assert not evidence.contains("log.txt", "\n")
 
 
-def test_a_missing_file_is_an_error(evidence: Evidence) -> None:
-    with pytest.raises(FileNotFoundError):
-        evidence.contains("nope.json", "x")
+@pytest.mark.parametrize("file", ["nope.json", "dbt", ""])
+def test_a_missing_file_is_an_error_that_hides_the_computer(evidence: Evidence, tmp_path: Path, file: str) -> None:
+    with pytest.raises(FileNotFoundError) as error:
+        evidence.read(file)
+    assert str(tmp_path) not in str(error.value)
+
+
+def test_a_very_long_line_is_cut(evidence: Evidence, tmp_path: Path) -> None:
+    (tmp_path / "bundle" / "log.txt").write_text("x" * 20_005)
+    assert evidence.read("log.txt") == "x" * 20_000 + "\n[cut here: 5 more characters]"
