@@ -226,10 +226,13 @@ The last test holds for a successful re-run. The weakness behind `retry_duplicat
 - Produces: `Evidence(bundle_dir: Path)` with `list_files() -> list[str]`, `read(file, offset, limit) -> str`,
   `contains(file: str, quote: str) -> bool`. Paths outside the bundle raise.
 
-- [ ] **Step 1:** Write failing tests: `test_same_seed_same_hash`, `test_bundle_has_no_label_words`,
+- [x] **Step 1:** Write failing tests: `test_same_seed_same_hash`, `test_bundle_has_no_label_words`,
   `test_every_label_evidence_path_exists`, `test_path_escape_refused` (`../label.json` and a symlink).
-- [ ] **Step 2:** Implement. Timestamps, run ids, durations and absolute paths are normalized.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: frozen evidence bundles`.
+- [x] **Step 2:** Implement. Timestamps, run ids, durations and absolute paths are normalized.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: frozen evidence bundles`.
+
+Not written yet: `dbt/source_freshness.json`, which the catalog header lists. No fault of this slice shows in
+it. The first template whose label points to it adds it.
 
 ### Block 7: The gate
 

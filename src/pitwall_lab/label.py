@@ -1,5 +1,7 @@
 """Ground truth for planted incidents: the fault catalog and the per-incident label."""
 
+import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -81,3 +83,20 @@ def load_catalog(path: Path) -> list[FaultTemplate]:
     if len(ids) != len(set(ids)):
         raise ValueError(f"duplicate template ids in {path}")
     return templates
+
+
+def make_label(template: FaultTemplate, params: dict[str, Any], seed: int, split: Split) -> Label:
+    if params not in template.pools.get(split, []):
+        raise ValueError(f"{template.id}: {params} is not in the `{split}` pool")
+    spec = json.dumps([template.id, params, seed], sort_keys=True)
+    return Label(
+        # Says nothing about the cause, because the agents see this id.
+        incident_id=sha256(spec.encode()).hexdigest()[:8],
+        fault_template=template.id,
+        params=params,
+        seed=seed,
+        split=split,
+        **template.model_dump(
+            include={"category", "origin_layer", "symptom_layer", "evidence", "resolution_types", "expected_fix"}
+        ),
+    )

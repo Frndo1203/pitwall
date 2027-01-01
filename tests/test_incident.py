@@ -24,14 +24,6 @@ def spec(params: dict, template: str = "schema_mismatch_dlq") -> FaultSpec:
     return FaultSpec(template=template, params=params, seed=7, split="dev")
 
 
-@pytest.fixture(scope="module")
-def clean_lab(tmp_path_factory) -> Path:
-    """Six clean days, once. Each test changes its own copy."""
-    lab = tmp_path_factory.mktemp("incident") / "lab"
-    incident.run_clean_days(lab, seed=7)
-    return lab
-
-
 @pytest.fixture
 def lab(clean_lab: Path, tmp_path: Path) -> Path:
     return Path(shutil.copytree(clean_lab, tmp_path / "lab"))

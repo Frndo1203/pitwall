@@ -1,5 +1,4 @@
--- Every invoice received from billing must be in fct_invoices, day by day. The expected number is
--- what the source sent, so invoices that were set aside on the way still count as missing.
+-- Every invoice received from billing must be in fct_invoices, day by day.
 with received as (
     select ds, received from {{ source('raw', '_received') }}
     where source = 'billing' and entity = 'invoices'
