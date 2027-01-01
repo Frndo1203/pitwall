@@ -1,0 +1,136 @@
+# The example thread of DESIGN.md. Written by hand, not the output of a run.
+- type: opened
+  from: opener
+  at: 2026-01-09T09:02:00Z
+  text: "`acme_daily.dbt_build` failed for 2026-01-08 (exit 1). Evidence frozen."
+  incident_id: example-7f3a
+  task: acme_daily.dbt_build
+  ds: 2026-01-08
+  check: assert_invoices_complete
+  expected: 41
+  found: 0
+
+- type: diagnosis
+  from: investigator
+  at: 2026-01-09T09:03:00Z
+  text: >-
+    Likely late rows. `fct_invoices` is incremental and only takes rows newer than its latest
+    `updated_at`, so older rows are skipped.
+  category: late_data.incremental_filter_miss
+  origin_layer: transformation
+  resolution_types: [code_fix, data_backfill]
+  evidence:
+    - {file: dbt/run_results.json, quote: "assert_invoices_complete: expected 41, found 0"}
+
+- type: objection
+  from: reviewer
+  at: 2026-01-09T09:04:00Z
+  text: >-
+    I disagree. If the filter had skipped them, they would still be in the raw table. They were
+    lost before dbt. Where did 41 rows go?
+  about: msg-2
+  evidence:
+    - {file: warehouse/table_counts.json, quote: "raw.billing__invoices 2026-01-08: 0"}
+
+- type: diagnosis
+  from: investigator
+  at: 2026-01-09T09:06:00Z
+  text: >-
+    You are right, I dropped the late-rows theory. All 41 rows went to the DLQ, because the
+    billing API changed the type of `amount`. The fix belongs in ingestion.
+  category: schema_drift.contract_field_changed
+  origin_layer: ingestion
+  resolution_types: [code_fix, data_backfill]
+  evidence:
+    - {file: logs/extract_billing.log, quote: "extracted=41 dlq=41"}
+    - {file: dlq/billing_invoices.jsonl, quote: "amount: expected int, got str"}
+
+- type: no_objection
+  from: reviewer
+  at: 2026-01-09T09:07:00Z
+  text: 41 received, 41 in the DLQ, 0 loaded. The numbers add up.
+  about: msg-4
+
+- type: question
+  from: fixer
+  to: investigator
+  at: 2026-01-09T09:08:00Z
+  text: >-
+    Before I convert it: is the string still in cents? "129.00" and "12900" need different code.
+
+- type: answer
+  from: investigator
+  at: 2026-01-09T09:09:00Z
+  text: >-
+    Cents. All 41 values are digits only, from 4900 to 129000, the same range as the day before.
+  about: msg-6
+  evidence:
+    - {file: warehouse/previous_day_samples.jsonl, quote: '"amount": 12900'}
+
+- type: patch
+  from: fixer
+  at: 2026-01-09T09:12:00Z
+  text: >-
+    `contracts.py`, +9 -1. Accepts an integer or a digits-only string for `amount` and stores an
+    integer. Anything else still goes to the DLQ.
+  commit: "a41c0de"
+  actions: []
+
+- type: objection
+  from: reviewer
+  at: 2026-01-09T09:13:00Z
+  text: >-
+    The code is fine, the fix is not complete. It saves tomorrow's invoices, but the 41 from 01-08
+    stay in the DLQ and the check stays red. The diagnosis asks for `data_backfill`.
+  about: msg-8
+  patch_line: "actions: []"
+
+- type: patch
+  from: fixer
+  at: 2026-01-09T09:14:00Z
+  text: Added the replay of the 41 rows. Same diff.
+  commit: "a41c0de"
+  actions:
+    - {name: replay_dlq, source: billing, entity: invoices, ds: 2026-01-08}
+
+- type: no_objection
+  from: reviewer
+  at: 2026-01-09T09:15:00Z
+  text: Ready for the gate.
+  about: msg-10
+
+- type: gate_result
+  from: gate
+  at: 2026-01-09T09:19:00Z
+  text: >-
+    Without the patch: red, same check. With the patch: all checks green, next day green. Merged
+    into `main`.
+  green: true
+  check: assert_invoices_complete
+  expected: 41
+  found: 41
+
+- type: release
+  from: release
+  at: 2026-01-09T09:19:00Z
+  text: "Ready for production: 1 commit, 1 replay of 41 rows."
+  status: ready
+
+- type: human_decision
+  from: human
+  at: 2026-01-09T09:24:00Z
+  text: Pressed the deploy button.
+  decision: deploy
+
+- type: release
+  from: release
+  at: 2026-01-09T09:27:00Z
+  text: Deployed and replayed. `acme_daily` is green for 2026-01-08.
+  status: deployed
+
+- type: postmortem
+  from: investigator
+  at: 2026-01-09T09:28:00Z
+  text: >-
+    Cause, timeline, the wrong first theory, and how to catch it earlier: alert when the DLQ share
+    of a run passes a threshold.

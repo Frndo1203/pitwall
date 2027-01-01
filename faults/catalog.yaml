@@ -1,0 +1,169 @@
+# Fault catalog v0: the ground truth for planted incidents. Validated by
+# pitwall_lab.label.FaultTemplate.
+#
+# Rules:
+# - Params vary the surface of a fault (field, day, volume), never its right answer. If a
+#   param would change a label field, it is a different template.
+# - origin_layer is the layer where the fix lands. For non-code resolutions, it is the layer
+#   of the failing call. symptom_layer is the layer of the first failing signal.
+# - resolution_types lists every action the incident needs, including the backfill that
+#   repairs data already written.
+# - Each pool entry is one full param set. Held-out entries never reuse a dev entry.
+# - test_composition holds cascades that never appear in dev.
+#
+# Evidence is bundle-relative. Task 7 must produce this layout:
+#   airflow/logs/<task_id>.log
+#   dbt/{manifest,run_results,source_freshness}.json
+#   warehouse/{information_schema,table_counts}.json, warehouse/dlq_samples.jsonl
+#   git/acme.log
+#
+# Field names below beyond id, updated_at, amount, currency and crm_account_id are demands
+# on the generator (Task 2) and the dbt tests (Task 5).
+
+- id: schema_mismatch_dlq
+  description: >-
+    The source changes a contract field. Extract routes the rows to the DLQ and exits 0, so
+    the pipeline stays green until a dbt count check fails.
+  category: schema_drift.contract_field_changed
+  origin_layer: ingestion
+  symptom_layer: transformation
+  evidence:
+    - warehouse/dlq_samples.jsonl
+    - dbt/run_results.json
+    - airflow/logs/extract_*.log
+  resolution_types: [code_fix, data_backfill]
+  expected_fix: Update the contract to the new field shape, then replay the DLQ rows.
+  params: [source, entity, field, new_type, new_name]
+  pools:
+    dev:
+      - {source: billing, entity: invoices, field: amount, new_type: string}
+      - {source: billing, entity: invoices, field: currency, new_type: integer}
+      - {source: billing, entity: invoices, field: updated_at, new_type: integer}
+    test_variation:
+      - {source: billing, entity: invoices, field: customer_id, new_type: integer}
+    # Rename, then DLQ, then reconciliation: no not_null fires on this path.
+    test_composition:
+      - {source: billing, entity: customers, field: crm_account_id, new_name: hubspot_account_id}
+      - {source: crm, entity: accounts, field: id, new_name: account_id}
+
+- id: retry_duplicate
+  description: >-
+    The source returns a 5xx partway through a run. The first attempt has already appended
+    pages, and the Airflow retry appends them again.
+  category: duplicates.retry_reappend
+  origin_layer: ingestion
+  symptom_layer: transformation
+  evidence:
+    - airflow/logs/extract_*.log
+    - dbt/run_results.json
+    - warehouse/table_counts.json
+  resolution_types: [code_fix, data_backfill]
+  expected_fix: Make the extract write idempotent per ds, then rebuild the duplicated day.
+  params: [source, entity, page]
+  pools:
+    dev:
+      - {source: billing, entity: invoices, page: 2}
+      - {source: billing, entity: invoices, page: 3}
+      - {source: billing, entity: customers, page: 2}
+    test_variation:
+      - {source: crm, entity: accounts, page: 2}
+
+- id: late_rows_incremental
+  description: >-
+    The source delivers rows with an old updated_at. The incremental max(updated_at) filter
+    in fct_invoices skips them for good.
+  category: late_data.incremental_filter_miss
+  origin_layer: transformation
+  symptom_layer: transformation
+  evidence:
+    - dbt/manifest.json
+    - dbt/run_results.json
+    - warehouse/table_counts.json
+  resolution_types: [code_fix, data_backfill]
+  expected_fix: Add a lookback window to the incremental filter, then full-refresh fct_invoices.
+  params: [lag_days, rows]
+  pools:
+    dev:
+      - {lag_days: 2, rows: 20}
+      - {lag_days: 3, rows: 50}
+      - {lag_days: 5, rows: 10}
+    test_variation:
+      - {lag_days: 7, rows: 200}
+
+- id: renamed_optional_null_spike
+  description: >-
+    The source renames a non-contract field. Extract passes the rows, staging maps the old
+    name to null, and a not_null test fails.
+  category: schema_drift.column_renamed
+  origin_layer: ingestion
+  symptom_layer: transformation
+  evidence:
+    - warehouse/information_schema.json
+    - dbt/run_results.json
+  resolution_types: [code_fix, data_backfill]
+  expected_fix: Map the new field name in ingestion, then reload the affected rows.
+  params: [source, entity, field, new_name]
+  pools:
+    dev:
+      - {source: billing, entity: customers, field: company_name, new_name: legal_name}
+      - {source: billing, entity: invoices, field: tax_amount, new_name: tax}
+      - {source: billing, entity: subscriptions, field: plan_name, new_name: plan}
+    test_variation:
+      - {source: crm, entity: accounts, field: industry, new_name: sector}
+
+- id: source_rate_limited
+  description: The source answers 429 past the extract's retries, so the extract task fails.
+  category: source_error.rate_limited
+  origin_layer: ingestion
+  symptom_layer: ingestion
+  evidence:
+    - airflow/logs/extract_*.log
+  resolution_types: [retry_wait]
+  expected_fix: Wait for the Retry-After window, then re-run the task.
+  params: [source, entity, page]
+  pools:
+    dev:
+      - {source: billing, entity: invoices, page: 1}
+      - {source: billing, entity: customers, page: 1}
+      - {source: billing, entity: subscriptions, page: 2}
+    test_variation:
+      - {source: crm, entity: accounts, page: 1}
+
+- id: source_auth_expired
+  description: The source rejects the configured token with 401, so the extract task fails.
+  category: auth.credential_expired
+  origin_layer: ingestion
+  symptom_layer: ingestion
+  evidence:
+    - airflow/logs/extract_*.log
+  resolution_types: [human_action]
+  expected_fix: Rotate the source's API token, then re-run the task.
+  params: [source]
+  pools:
+    dev:
+      - {source: billing}
+      - {source: crm}
+    test_variation:
+      - {source: events}
+
+# The values are placeholders until Task 9 calibrates them.
+- id: oom_extract
+  description: >-
+    An events volume spike meets page buffering under the task's memory limit. The container
+    is killed with exit 137 and no Python traceback.
+  category: resource_exhaustion.oom
+  origin_layer: ingestion
+  symptom_layer: orchestration
+  evidence:
+    - airflow/logs/extract_*.log
+    - git/acme.log
+  resolution_types: [code_fix]
+  expected_fix: Stream pages to disk in the extract instead of buffering them in memory.
+  params: [volume_multiplier, extract_mem_limit]
+  pools:
+    dev:
+      - {volume_multiplier: 50, extract_mem_limit: 256m}
+      - {volume_multiplier: 100, extract_mem_limit: 256m}
+      - {volume_multiplier: 50, extract_mem_limit: 128m}
+    test_variation:
+      - {volume_multiplier: 200, extract_mem_limit: 512m}

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Looks for secrets in everything about to leave, including commits made with --no-verify.
+here=$(dirname "$0")
+. "$here/secret-checks.sh"
+
+# Git sends one line per ref. A local id made of zeros means the ref is being deleted.
+while read -r _ local_id _ _; do
+    case $local_id in *[!0]*) check_history "$local_id" ;; esac
+done

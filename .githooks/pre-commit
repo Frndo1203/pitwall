@@ -1,0 +1,5 @@
+#!/bin/sh
+# Looks for secrets in the staged changes, before the commit exists.
+here=$(dirname "$0")
+. "$here/secret-checks.sh"
+check_staged
