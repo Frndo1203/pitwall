@@ -15,11 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two slow files run next to the rest. Every other test, old or new, is in the last part.
+        # The slow files run next to the rest. Every other test, old or new, is in the last part.
         part:
           - tests/test_secret_hooks.py
           - tests/acme/test_pipeline.py
-          - tests --ignore tests/test_secret_hooks.py --ignore tests/acme/test_pipeline.py
+          - tests/test_bundle.py
+          - tests --ignore tests/test_secret_hooks.py --ignore tests/acme/test_pipeline.py --ignore tests/test_bundle.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

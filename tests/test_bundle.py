@@ -1,5 +1,6 @@
 """A bundle holds the evidence of an incident, always the same bytes, and never the answer."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -18,6 +19,9 @@ from pitwall_lab.label import Label, load_catalog, make_label
 CATALOG = load_catalog(Path(__file__).parents[1] / "faults" / "catalog.yaml")
 TEMPLATE = next(t for t in CATALOG if t.id == "schema_mismatch_dlq")
 DEV = TEMPLATE.pools["dev"]
+# The bundle of the first dev entry with seed 7, on any computer. It changes when Acme's code, the generator, dbt
+# or the bundle changes. Then put the new one here: agent runs recorded on the old bundle no longer compare.
+PINNED = "ab994586e961f64598d685fa8f81cd818104687a2e2ae98846639ad3a0b0a75e"
 
 
 def spec(params: dict) -> FaultSpec:
@@ -56,6 +60,8 @@ def test_same_seed_same_hash(saved: dict[str, Path], tmp_path: Path) -> None:
     for file in Evidence(first).list_files():
         assert (tmp_path / "bundle" / file).read_text() == (first / file).read_text(), file
     assert bundle_hash(tmp_path / "bundle") == bundle_hash(first)
+    files = {file: hashlib.sha256((first / file).read_bytes()).hexdigest()[:12] for file in Evidence(first).list_files()}
+    assert bundle_hash(first) == PINNED, files
 
 
 def test_the_hash_sees_every_change(tmp_path: Path) -> None:
