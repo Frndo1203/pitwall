@@ -30,9 +30,11 @@ Docker and Airflow 3 as their blocks need them.
 - `src/pitwall` never imports `pitwall_lab`. The agents must not reach labels or the injector.
 - The words "fault" and "inject", template names and labels never appear in a bundle, a
   prompt or a message from code.
+- People see the agents by the display names in `DESIGN.md`, "The agents". Code and messages keep the ids. The
+  block that posts to Slack (Phase 2) reads the names from one map.
 - Code, docs and commits in English. No Co-Authored-By trailer.
-- The author approved the push, pull request and merge of everything up to Block 1, once the secret
-  checks are in place and clean. Later blocks stay local until the author says otherwise. Never use
+- The author approved the push, pull request and merge of Blocks 1 to 6, each with the secret checks clean and
+  CI green. Stop before Block 7: the author decides on the gate checks and the path list first. Never use
   `git push --mirror`.
 - Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
   check-your-understanding question. Split a block that outgrows this.

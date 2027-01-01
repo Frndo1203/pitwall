@@ -117,6 +117,18 @@ That leaves three.
 | **Fixer** | the only one that writes, so it must not read raw logs or DLQ rows | thread, Acme code | edit allowed files on one branch, pick repair actions from a fixed list, question or object to the diagnosis | read the bundle, edit tests or DAGs, run a shell, merge |
 | **Reviewer** | needs a fresh view, so it never sees the others' private reasoning, only their messages | thread, evidence bundle, the diff | object with evidence and send work back | edit, approve a merge |
 
+**Display names.** People see these names in Slack, and nowhere else are they written down. The ids in code,
+in messages and in the rest of this document do not change. Only the LLM agents end in "AI". Opener,
+Coordinator, Gate and Release are plain code and keep their names.
+
+| Id | Display name | Avatar |
+|---|---|---|
+| `investigator` | Detective AI | DT |
+| `fixer` | Mechanic AI | MC |
+| `reviewer` | Skeptic AI | SK |
+
+When code needs them, they live in one map, so a new name is a one-line change.
+
 The Fixer may edit only these paths of Acme's code:
 
 - `ingestion/acme_ingestion/extract.py`, `contracts.py` and `load.py`
@@ -584,7 +596,7 @@ A private GitHub repo can come in Phase 2, with a token that only the gate holds
    [90 days of history and allows 10 apps](https://slack.com/help/articles/115002422943).
 2. One Slack app. The scopes `chat:write` and
    [`chat:write.customize`](https://docs.slack.dev/reference/scopes/chat.write.customize) let
-   it post as Investigator, Fixer and the rest with different names and icons.
+   it post under each display name, with different icons.
 3. [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode) turned on, so the
    button works without a public URL, with an app-level token (`connections:write`).
 4. Both tokens stored in the macOS Keychain, plus the author's Slack user ID as the only approver.
