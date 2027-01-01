@@ -131,11 +131,11 @@ examples/threads/       # scripted threads
 - Fields: every record has `id` and `updated_at`. Invoices: `customer_id`, `amount` (integer
   cents), `currency`, `tax_amount`. Customers: `company_name`, `crm_account_id`. Accounts: `industry`.
 
-- [ ] **Step 1:** Write failing tests: `test_same_seed_identical_files` (byte equality),
+- [x] **Step 1:** Write failing tests: `test_same_seed_identical_files` (byte equality),
   `test_different_seed_differs`, `test_every_customer_has_one_account`,
   `test_every_invoice_has_a_customer`, `test_every_day_has_invoices`.
-- [ ] **Step 2:** Implement with one `random.Random(seed)`, never the clock or global random.
-- [ ] **Step 3:** `uv run pytest -q` passes. Commit `feat: seeded Acme source generator`.
+- [x] **Step 2:** Implement with one `random.Random(seed)`, never the clock or global random.
+- [x] **Step 3:** `uv run pytest -q` passes. Commit `feat: seeded Acme source generator`.
 
 ### Block 3: Mock API and ingestion
 
