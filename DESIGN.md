@@ -443,11 +443,13 @@ in this order:
 | Arrival at GitHub | [push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection), already on in this repo; it knows Anthropic keys | yes, and it does not depend on this Mac |
 | CI | `gitleaks` on the full history | **no** |
 
-Next to `gitleaks` runs a plain search for Anthropic keys. An independent review got invented keys past
-`gitleaks` alone: followed by a comma, inside escaped JSON, in an `.svg` or in a UTF-16 file.
+`gitleaks` runs twice, on the changes and on the raw bytes, and next to it runs a plain search for
+Anthropic keys. Two independent reviews got invented secrets past `gitleaks` on the changes alone: in a
+UTF-16 file, in a tag message, behind `git replace`, or with a `.gitleaks.toml` that allows everything.
+The plain search covers key formats that `gitleaks` does not know, such as the keys tied to a user.
 `gitleaks` also answers "no leaks found" when git fails halfway through reading the history, so git
-reads the same changes alone first. The hooks are copied into `.git/hooks`, because
-a hooks folder inside the checkout does not exist on older branches.
+reads the same changes alone first. The hooks are copied into `.git/hooks`, because a hooks folder
+inside the checkout does not exist on older branches.
 
 CI runs after the push, when a secret in a public repo is already public. So it is an alarm, not a
 barrier, and the local hooks are what protect. They are plain scripts in the repo, they fail when

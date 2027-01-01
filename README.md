@@ -24,6 +24,6 @@ All data is synthetic. The client in the lab, Acme, is fictional.
 The git hooks refuse a commit or a push that carries a secret. They need [gitleaks](https://github.com/gitleaks/gitleaks), in the version written in `.githooks/gitleaks-version`. Install them once per clone, and again when `.githooks/` changes. They are copied, so they also run on a branch that does not have that folder:
 
 ```sh
-cp .githooks/* "$(git rev-parse --git-common-dir)/hooks/"
+git config --unset core.hooksPath; cp .githooks/* "$(git rev-parse --git-common-dir)/hooks/"
 uv run pytest -q
 ```

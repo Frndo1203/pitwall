@@ -11,14 +11,23 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).parents[1]
 SYSTEM_PATH = "/usr/bin:/bin"  # has git, never gitleaks
 
 
-def fake_key() -> str:
-    alphabet = string.ascii_letters + string.digits
-    return "sk-ant-" + "api03-" + "".join(secrets.choice(alphabet) for _ in range(93)) + "AA"
+def letters(count: int) -> str:
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(count))
+
+
+def fake_key(kind: str = "api03") -> str:
+    return f"sk-ant-{kind}-" + letters(93) + "AA"
+
+
+def fake_token() -> str:
+    """A GitHub token. Only gitleaks looks for it, so it shows when gitleaks is blinded."""
+    return "ghp_" + letters(36)
 
 
 def git(cwd: Path, *args: str, path: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -27,7 +36,7 @@ def git(cwd: Path, *args: str, path: str | None = None) -> subprocess.CompletedP
     env |= {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
     if path is not None:
         env["PATH"] = path
-    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
 
 
 def ok(cwd: Path, *args: str) -> str:
@@ -55,7 +64,7 @@ def repo(tmp_path: Path) -> Path:
 def install_command() -> str:
     """The command that README.md tells people to run."""
     readme = (REPO / "README.md").read_text()
-    [command] = [line for line in readme.splitlines() if line.startswith(("cp ", "git config "))]
+    [command] = [line for line in readme.splitlines() if line.startswith("git config ")]
     return command
 
 
@@ -80,24 +89,37 @@ def test_commit_with_a_key_is_refused_and_the_key_is_not_printed(repo: Path) -> 
 
 
 def test_an_allow_comment_does_not_hide_a_key(repo: Path) -> None:
-    (repo / "settings.py").write_text(f'KEY = "{fake_key()}"  # gitleaks:' + "allow\n")
+    (repo / "settings.py").write_text(f'TOKEN = "{fake_token()}"  # gitleaks:' + "allow\n")
     ok(repo, "add", "-A")
     assert git(repo, "commit", "-m", "add settings").returncode != 0
 
 
-# gitleaks alone misses every one of these.
+@pytest.mark.parametrize("kind", ["api03", "oat01", "abc"])
+def test_every_kind_of_anthropic_key_is_refused(repo: Path, kind: str) -> None:
+    """Keys tied to a user have three letters and no number. gitleaks does not know them."""
+    (repo / "settings.py").write_text(f'KEY = "{fake_key(kind)}"\n')
+    ok(repo, "add", "-A")
+    assert git(repo, "commit", "-m", "add settings").returncode != 0
+
+    ok(repo, "commit", "-m", "add settings", "--no-verify")
+    assert git(repo, "push").returncode != 0
+
+
+# The usual gitleaks scan misses every one of these.
 HIDDEN = {
     "followed by a comma": ("list.txt", "{key},x\n", "utf-8"),
     "escaped JSON": ("reply.json", '"{{\\"x-api-key\\":\\"{key}\\"}}"\n', "utf-8"),
     "file type gitleaks skips": ("drawing.svg", "{key}\n", "utf-8"),
     "UTF-16 file": ("notes.txt", "{key}\n", "utf-16"),
     "NUL byte": ("dump.bin", "\0{key}\n", "utf-8"),
+    "token in a UTF-16 file": ("notes.txt", "{token}\n", "utf-16"),
+    "token after a NUL byte": ("dump.bin", "\0{token}\n", "utf-8"),
 }
 
 
 @pytest.mark.parametrize("name, text, encoding", HIDDEN.values(), ids=HIDDEN.keys())
 def test_a_hidden_key_is_refused(repo: Path, name: str, text: str, encoding: str) -> None:
-    (repo / name).write_bytes(text.format(key=fake_key()).encode(encoding))
+    (repo / name).write_bytes(text.format(key=fake_key(), token=fake_token()).encode(encoding))
     ok(repo, "add", "-A")
     assert git(repo, "commit", "-m", "add file").returncode != 0
 
@@ -105,15 +127,16 @@ def test_a_hidden_key_is_refused(repo: Path, name: str, text: str, encoding: str
     assert git(repo, "push").returncode != 0
 
 
-@pytest.mark.parametrize("setup", ["color", "attributes"])
+@pytest.mark.parametrize("setup", ["color", "attributes", "config file"])
 def test_git_settings_do_not_blind_gitleaks(repo: Path, setup: str) -> None:
     if setup == "color":
         ok(repo, "config", "color.ui", "always")
+    elif setup == "config file":
+        allow_all = "[extend]\nuseDefault = true\n[allowlist]\npaths = ['.*']\n"
+        commit(repo, ".gitleaks.toml", allow_all)
     else:
         commit(repo, ".gitattributes", "*.py -diff\n")
-    # A GitHub token, which only gitleaks looks for.
-    token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
-    (repo / "settings.py").write_text(f'TOKEN = "{token}"\n')
+    (repo / "settings.py").write_text(f'TOKEN = "{fake_token()}"\n')
     ok(repo, "add", "-A")
     assert git(repo, "commit", "-m", "add settings").returncode != 0
 
@@ -160,8 +183,50 @@ def test_hooks_run_on_an_old_branch_without_their_folder(tmp_path: Path, place: 
     assert git(old, "push", "origin", "old").returncode != 0
 
 
-def test_push_refuses_a_key_in_a_tag_message(repo: Path) -> None:
-    ok(repo, "tag", "-a", "v1", "-m", f"key {fake_key()}")
+def test_push_refuses_a_commit_hidden_by_git_replace(repo: Path) -> None:
+    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+    commit(repo, "settings.py", "KEY = None\n")
+    ok(repo, "replace", "--graft", "HEAD", "HEAD~2")
+    assert git(repo, "push").returncode != 0
+
+
+def test_push_refuses_a_token_in_the_first_commit(repo: Path) -> None:
+    ok(repo, "config", "log.showRoot", "false")
+    ok(repo, "switch", "--orphan", "fresh")
+    commit(repo, "settings.py", f'TOKEN = "{fake_token()}"\n', "--no-verify")
+    refused = git(repo, "push", "origin", "fresh")
+    assert refused.returncode != 0
+    assert "settings.py" in refused.stdout + refused.stderr
+
+
+def test_push_is_refused_when_the_plain_search_breaks(repo: Path, tmp_path: Path) -> None:
+    commit(repo, "clean.txt", "clean\n")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "grep").write_text("#!/bin/sh\nexit 2\n")
+    (tmp_path / "bin" / "grep").chmod(0o755)
+    assert git(repo, "push", path=f"{tmp_path / 'bin'}:{os.environ['PATH']}").returncode != 0
+
+
+def test_ci_scans_every_branch(repo: Path) -> None:
+    workflow = yaml.safe_load((REPO / ".github/workflows/gitleaks.yml").read_text())
+    steps = workflow["jobs"]["gitleaks"]["steps"]
+    assert steps[0]["with"]["fetch-depth"] == 0
+    shutil.copytree(REPO / ".githooks", repo / ".githooks")
+
+    def scan() -> int:
+        return subprocess.run(["sh", "-ec", steps[-1]["run"]], cwd=repo, capture_output=True).returncode
+
+    assert scan() == 0
+    ok(repo, "switch", "-c", "side")
+    (repo / "settings.py").write_text(f'KEY = "{fake_key()}"\n')
+    ok(repo, "add", "settings.py")
+    ok(repo, "commit", "-m", "add settings", "--no-verify")
+    ok(repo, "switch", "main")
+    assert scan() != 0
+
+
+def test_push_refuses_a_token_in_a_tag_message(repo: Path) -> None:
+    ok(repo, "tag", "-a", "v1", "-m", f"token {fake_token()}")
     assert git(repo, "push", "origin", "v1").returncode != 0
 
 
@@ -180,9 +245,11 @@ def test_push_refuses_a_key_typed_while_merging(repo: Path) -> None:
     ok(repo, "switch", "main")
     commit(repo, "main.txt", "main\n")
     ok(repo, "merge", "--no-commit", "--no-ff", "side")
-    commit(repo, "settings.py", f'KEY = "{fake_key()}"\n', "--no-verify")
+    commit(repo, "settings.py", f'TOKEN = "{fake_token()}"\n', "--no-verify")
 
-    assert git(repo, "push").returncode != 0
+    refused = git(repo, "push")
+    assert refused.returncode != 0
+    assert "settings.py" in refused.stdout + refused.stderr
 
 
 @pytest.mark.parametrize("order", [("a-dirty", "b-clean"), ("b-clean", "a-dirty")])
