@@ -301,23 +301,23 @@ author.
 **Interfaces:**
 - Consumes: the sandbox network of Block 7.
 - Produces:
-  - `Egress.start(read_key: Callable[[], str], upstream_ca: Path | None = None) -> Egress` and
+  - `Egress.start(read_key: Callable[[], str], name: str = ..., fake_api: FakeApi | None = None) -> Egress` and
     `Egress.stop() -> None`. It creates the networks, starts Squid and pipes the key into its `tmpfs`.
-    `upstream_ca` is only for the fake server of the tests.
+    `FakeApi(network, ca)` is only for the fake server of the tests, and then Squid has no internet either.
   - `Egress.network: str`, `Egress.proxy_url: str` and `Egress.ca_volume: str`, which holds
     `egress-ca.crt` and nothing else
 
-- [ ] **Step 1:** Write the fake API: HTTPS, answers as `api.anthropic.com` on a closed network, and records
+- [x] **Step 1:** Write the fake API: HTTPS, answers as `api.anthropic.com` on a closed network, and records
   the headers it receives.
-- [ ] **Step 2:** Write failing integration tests, one per row of the attack table in `DESIGN.md`, plus:
+- [x] **Step 2:** Write failing integration tests, one per row of the attack table in `DESIGN.md`, plus:
   neither inner network reaches the internet, DNS or the Mac through the gateway address; the fake key is
   absent from replies, error pages, logs, `docker inspect`, `docker export` and the CA volume; Squid
   refuses to start without a key; IPv6 is off in both inner networks (`EnableIPv6` is false, and a container
   on each has no IPv6 address except loopback).
-- [ ] **Step 3:** Implement. Debian testing with a fixed digest and `squid-openssl` 7.8 or later 7.x. Squid runs
+- [x] **Step 3:** Implement. Debian testing with a fixed digest and `squid-openssl` 7.8 or later 7.x. Squid runs
   without root, capabilities or a writable disk. It deletes the agent's auth headers before adding the
   key, and logs only time, method, address, status and size.
-- [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
+- [x] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
   `feat: Squid as the only way out of the agents' network`.
 
 ### Block 7B: Agent turns in their container
