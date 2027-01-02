@@ -616,6 +616,22 @@ Secondary numbers:
 - patches that passed the gate but failed the hidden check
 - objections that turned a wrong answer right, and objections that did the opposite
 
+**Is the small model enough? Decided before the results**, on 2027-01-02. In blocks 9 to 11 each new agent runs 5 times
+on each of the 3 training incidents.
+
+- *Right* means L1 and L2. From block 10 on, when the agents also repair, it means L3.
+- *Confidently wrong* means closed as solved with a wrong cause. In block 9 nothing is closed, so it means a diagnosis
+  with a wrong category or layer. Calling a human is not right, but it is not confidently wrong either.
+- The sign that Haiku is not enough: fewer than 13 of 15 right, or a single answer that is confidently wrong.
+- Then Sonnet 5.6 runs on the same incidents with the same prompt, and the author sees both results and decides. If the
+  model changes, it changes for every arm.
+- A run that fails because of us (network, Docker, our code) is repeated and reported, and does not count. So does one
+  whose time ran out while the computer slept. Everything that the model did say counts.
+
+The limit is a judgement, not a proof. An agent that is right 80% of the time still gets 13 of 15 in 4 of 10 tries, and
+one that is right 95% of the time misses it in 1 of 25. And the three incidents are one fault. So 15 of 15 only says that
+there is no reason yet to pay more.
+
 **The prompt can favor a fault.** The first prompt of the single agent explains the dead-letter queue, says that new
 code does not repair old data, and warns against inventing a value. All of it is true for the whole pipeline, but it fits
 `schema_mismatch_dlq` best. So a success on that fault may come from the prompt. Phase 3 checks, with the other faults,
@@ -782,7 +798,7 @@ Approved on 2027-01-01.
 | 4 | The single agent reads evidence and writes code | allow it only in the lab, as the rival |
 | 5 | If the team does not win | say so in the README and make one agent the default engine in the lab, with its security weakness stated |
 | 6 | LLM budget, and limits per incident | US$ 100 a month with a hard stop; US$ 0.50, 16 messages, 3 gate runs per incident; the Phase 4 experiment still needs its own yes |
-| 7 | LLM provider and model | a small Claude model, the same for every arm; confirm the price before block 8 |
+| 7 | LLM provider and model | Claude Haiku 5.5, the same for every arm, from block 9 on. Chosen on 2027-01-02, after Haiku 5.5 and Sonnet 5.6 both solved one training incident, at US$ 0.008 and US$ 0.086 |
 | 8 | BigQuery before Phase 7 | simulated errors in Phase 3; the free sandbox stays out for now |
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |
 | 10 | What moves later | MCP servers to Phase 3, RAG and the judge to Phase 5 |

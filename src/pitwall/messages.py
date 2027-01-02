@@ -29,7 +29,8 @@ class _Strict(BaseModel):
 
 class Evidence(_Strict):
     file: Filled
-    quote: Filled
+    # Short, because it is how text that nobody checked reaches the agent that writes code.
+    quote: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
 
 class HumanStep(_Strict):

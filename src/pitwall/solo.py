@@ -1,24 +1,21 @@
 """The Mac's side of the single agent: gives it an amount and a copy of the code, and turns what comes back into a
 diagnosis and a commit. Nothing that the container wrote is trusted to be what it should be."""
 
-import json
-import os
-import stat
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
-from pitwall.agent_container import TurnFailed, build_image, run_in_container
+from pitwall.agent_container import TurnFailed
 from pitwall.agents.single import Answer
-from pitwall.budget import Budget, BudgetExceeded
+from pitwall.budget import Budget
 from pitwall.egress import Egress
 from pitwall.evidence import Evidence
 from pitwall.git import git
+from pitwall.hire import check_out, copy_bundle, read_plain_file, take_turn
 from pitwall.messages import Diagnosis, Patch, parse
 from pitwall.patch_policy import is_editable
 
-MAX_FILE = 2_000_000  # bytes
 COMMITTER = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in (("NAME", "Pitwall"), ("EMAIL", "pitwall@acme.example"))}  # fmt: skip
 
 
@@ -37,33 +34,18 @@ def solve_alone(
 ) -> Solved:
     """`work_dir` is new, and keeps what the agent saw and did. `account` is the name in the ledger: the incident, or the
     incident and the model when several solve the same one, because each has the limit for itself."""
-    amount = budget.left(account)
-    if not amount:
-        raise BudgetExceeded(f"nothing is left for `{account}`")
-    egress.check_running()  # before the money is set aside
-    build_image()
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}").strip()
-    code, out, task = work_dir / "code", work_dir / "out", work_dir / "task.json"
-    for folder in (code, out):
-        folder.mkdir(parents=True)
-    git(repo, f"--work-tree={code.resolve()}", "checkout", base, "--", ".", env={"GIT_INDEX_FILE": str(work_dir.resolve() / "checkout-index")})
-    evidence = work_dir / "evidence"
-    _copy_bundle(bundle, evidence)
-    task.write_text(json.dumps({"provider": "anthropic", "model": model, "symptom": symptom, "ds": str(ds), "amount": str(amount)}))
+    egress.check_running()  # before `work_dir` is used, so that a second try can have the same one
+    code = work_dir / "code"
+    check_out(repo, base, code)
+    copy_bundle(bundle, work_dir / "evidence")
+    task = {"agent": "single", "model": model, "symptom": symptom, "ds": str(ds)}
+    came = take_turn(task, work_dir, ["evidence"], ["code"], budget, account, egress)
+    numbers = {"cost": came.cost, "calls": came.calls, "tool_calls": came.tool_calls}
+    if came.answer is None:
+        return Solved(None, None, came.gave_up, **numbers)
 
-    reservation = budget.reserve(account, amount)  # all of it, until the turn says what it used
-    turn = run_in_container(egress, ["python", "-m", "pitwall.agents.turn"], [evidence, task], [code, out])
-    (work_dir / "turn.log").write_text(turn.output, encoding="utf-8")
-    if turn.exit_code:
-        raise TurnFailed(f"the turn ended with code {turn.exit_code}. See turn.log in its folder")
-    result = json.loads(read_plain_file(out / "result.json"))
-    cost = _cost(result, amount)
-    budget.settle(reservation, cost)
-    numbers = {"cost": cost, "calls": int(result["calls"]), "tool_calls": int(result["tool_calls"])}
-    if result["answer"] is None:
-        return Solved(None, None, str(result["gave_up"])[:200], **numbers)
-
-    answer = Answer.model_validate(result["answer"])
+    answer = Answer.model_validate(came.answer)
     if not all(Evidence(bundle).contains(quote.file, quote.quote) for quote in answer.evidence):
         raise TurnFailed("the answer quotes something that is not in the evidence")
     diagnosis = parse(
@@ -96,31 +78,3 @@ def commit_edits(repo: Path, base: str, code: Path) -> str:
     if tree == git(repo, "rev-parse", f"{base}^{{tree}}").strip():
         return base
     return git(repo, "commit-tree", tree, "-p", base, "-m", "Repair the daily pipeline", env=env).strip()
-
-
-def read_plain_file(path: Path) -> str:
-    """Of a folder that an agent could write. A link there could lead to any file of this computer."""
-    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with open(handle, "rb") as file:
-        found = os.fstat(handle)
-        if not stat.S_ISREG(found.st_mode) or found.st_size > MAX_FILE:
-            raise ValueError(f"`{path.name}` is not a plain file, or is too large")
-        return file.read().decode("utf-8")
-
-
-def _cost(result: dict, amount: Decimal) -> Decimal:
-    """A turn that says something impossible about its cost is counted at all it could have spent."""
-    try:
-        cost = Decimal(result["cost"])
-    except (KeyError, TypeError, InvalidOperation):
-        return amount
-    return cost if cost.is_finite() and cost >= 0 else amount
-
-
-def _copy_bundle(bundle: Path, evidence: Path) -> None:
-    """The folder has a name that says nothing, and the label that sits next to the bundle stays behind."""
-    for path in sorted(bundle.rglob("*")):
-        if path.is_file() and not path.is_symlink():
-            target = evidence / path.relative_to(bundle)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.read_bytes())

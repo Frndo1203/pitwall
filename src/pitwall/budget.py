@@ -147,6 +147,11 @@ class Budget:
         incident = self._per_incident - sum(amount for name, _, amount in spent if name == incident_id)
         return max(Decimal(0), min(incident, self._per_month - self.month_total(month)))
 
+    def total(self, prefix: str) -> Decimal:
+        """Of every account whose name starts like this. A turn that never came back counts as all it could spend."""
+        with self._locked() as lines:
+            return sum((amount for account, _, amount in _spent(lines) if account.startswith(prefix)), Decimal(0))
+
     def month_total(self, month: str) -> Decimal:
         with self._locked() as lines:
             return sum((amount for _, when, amount in _spent(lines) if when == month), Decimal(0))

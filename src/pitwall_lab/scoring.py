@@ -39,6 +39,11 @@ def _final_tables(folder: Path) -> dict[str, tuple[dict[str, str], Counter[str]]
     }
 
 
+def confidently_wrong(label: Label, diagnosis: Diagnosis | None) -> bool:
+    """A cause that is not the cause, said as if it were. An agent that calls a human has no diagnosis, and is not this."""
+    return diagnosis is not None and (diagnosis.category, diagnosis.origin_layer) != (label.category, label.origin_layer)
+
+
 def grade(label: Label, diagnosis: Diagnosis | None, gate: GateResult | None, tables_ok: bool) -> dict[str, bool]:
     """The ladder of DESIGN.md: L1 diagnosed, L2 right action, L3 resolved. For faults that need a repair of code or data."""
     if diagnosis is None:

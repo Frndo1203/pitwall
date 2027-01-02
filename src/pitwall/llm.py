@@ -13,12 +13,15 @@ CALL_SECONDS = 180  # less than a turn, so one silent call does not use all of i
 MAX_BODY = 380_000  # bytes. Squid refuses a request over 400 KB
 
 
+UNSENDABLE = "the conversation has text that cannot be sent"
+
+
 class LLMError(RuntimeError):
     """The call gave no reply. `billed` is False only when the API refused the request before it did any work."""
 
-    def __init__(self, text: str, billed: bool = True) -> None:
+    def __init__(self, text: str, billed: bool = True, ours: bool = True) -> None:
         super().__init__(text)
-        self.billed = billed
+        self.billed, self.ours = billed, ours  # not ours: the model itself wrote what cannot be sent
 
 
 @dataclass(frozen=True)
@@ -76,7 +79,7 @@ class AnthropicLLM:
         except self._errors.APIError as error:
             raise LLMError(f"no answer from the API: {type(error).__name__}") from None
         except UnicodeError:  # half a character, which the model can write in a tool call
-            raise LLMError("the conversation has text that cannot be sent", billed=False) from None
+            raise LLMError(UNSENDABLE, billed=False, ours=False) from None
         used = message.usage
         usage = Usage(used.input_tokens, used.cache_creation_input_tokens or 0, used.cache_read_input_tokens or 0, used.output_tokens)
         return Reply([block.to_dict() for block in message.content], message.stop_reason or "unknown", usage)

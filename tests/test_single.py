@@ -5,22 +5,27 @@ import os
 import shutil
 from datetime import date
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
+from uuid import uuid4
 
 import pytest
 
-from pitwall import solo
+from pitwall import hire, solo
 from pitwall.agent_container import Turn, TurnFailed
-from pitwall.agents.loop import ToolError
-from pitwall.agents.single import PROMPT, Answer, EditFile, Nothing, ReadFile, Workspace, solve
+from pitwall.agents.loop import NO_ANSWER, ToolError
+from pitwall.agents.prompts import prompt_of
+from pitwall.agents.single import Answer, Workspace, solve
+from pitwall.agents.tools import EditFile, Nothing, ReadFile
 from pitwall.budget import Budget, BudgetExceeded
 from pitwall.egress import Egress, EgressError
 from pitwall.git import git
 from pitwall.llm import RecordedLLM
 from pitwall.patch_policy import check_patch
-from pitwall.solo import _cost, commit_edits, read_plain_file
+from pitwall.hire import cost_of, read_plain_file
+from pitwall.solo import commit_edits
 from pitwall.vocabulary import Category
 from pitwall_lab.incident import start_history
 from pitwall_lab.label import load_catalog
@@ -71,12 +76,15 @@ def test_it_sees_the_code_and_what_it_may_edit(workspace: Workspace) -> None:
     assert "def find_error" in run(workspace, "read_code", ReadFile(file=CONTRACTS))
 
 
-@pytest.mark.parametrize("file", ["../evidence/warehouse/table_counts.json", "/etc/hosts", "dbt", "nothing.py"])
+@pytest.mark.parametrize("file", ["../evidence/warehouse/table_counts.json", "/etc/hosts", "dbt", "nothing.py", "a\0b", "x" * 5_000])
 def test_it_reads_nothing_outside_the_code(workspace: Workspace, file: str) -> None:
     with pytest.raises(ToolError, match="not a file of the code"):
         run(workspace, "read_code", ReadFile(file=file))
     with pytest.raises(ToolError):
         run(workspace, "read_evidence", ReadFile(file=f"../code/{CONTRACTS}"))
+    if not file.startswith("../evidence"):  # from the evidence, this one leads back into it
+        with pytest.raises(ToolError):
+            run(workspace, "read_evidence", ReadFile(file=file))
 
 
 @pytest.mark.parametrize(
@@ -136,12 +144,17 @@ def test_the_answer_is_checked(workspace: Workspace) -> None:
 
 def test_the_prompt_and_the_tools_give_nothing_away(workspace: Workspace) -> None:
     """Not that the problem was planted, and not which one it is."""
-    text = PROMPT.read_text() + json.dumps([tool.to_dict() for tool in (*workspace.tools(), workspace.finish())])
+    text = prompt_of("single", 40, 1_140) + json.dumps([tool.to_dict() for tool in (*workspace.tools(), workspace.finish())])
     text = text.replace('"default"', "")  # a word of JSON Schema
     text = text.replace(json.dumps(list(get_args(Category)))[1:-1], "")  # every category is listed, so none stands out
     words = ["fault", "inject", "planted", "synthetic", "label", "benchmark", "amount", "currency", "as text", "contracts.py"]
     words += [template.id for template in load_catalog(ROOT / "faults/catalog.yaml")]
     assert [word for word in words if word in text.lower()] == []
+
+
+def test_the_prompt_does_not_change_by_accident() -> None:
+    """Runs compare only with runs of the same prompt. To change it is fine, but then say so in LEARNING.md."""
+    assert sha256(prompt_of("single", 40, 1_140).encode()).hexdigest()[:16] == "dff68a2102948b31"
 
 
 # The Mac's side
@@ -179,10 +192,10 @@ def test_a_link_in_the_edited_code_is_not_followed(repo: Path, code: Path, tmp_p
         read_plain_file(code / CONTRACTS)
 
 
-@pytest.mark.parametrize("said", [{}, {"cost": None}, {"cost": "-1"}, {"cost": "NaN"}, {"cost": "cheap"}])
-def test_a_cost_that_cannot_be_is_counted_as_all_of_it(said: dict) -> None:
-    assert _cost(said, Decimal("0.50")) == Decimal("0.50")
-    assert _cost({"cost": "0.12"}, Decimal("0.50")) == Decimal("0.12")
+@pytest.mark.parametrize("said", ["-1", "NaN", "Infinity", "cheap", "", "0.51"])
+def test_a_cost_that_cannot_be_is_counted_as_all_of_it(said: str) -> None:
+    assert cost_of(said, Decimal("0.50")) == Decimal("0.50")
+    assert cost_of("0.12", Decimal("0.50")) == Decimal("0.12")
 
 
 # A whole turn, with a container that only pretends
@@ -203,10 +216,10 @@ def solve_with(monkeypatch, repo: Path, evidence: Path, tmp_path: Path):
                 (out / "result.json").write_text(json.dumps({"cost": "0.10", "calls": 2, "tool_calls": 3, "gave_up": None} | result))
             return Turn(exit_code, "log")
 
-        monkeypatch.setattr(solo, "run_in_container", container)
-        monkeypatch.setattr(solo, "build_image", lambda: None)
+        monkeypatch.setattr(hire, "run_in_container", container)
+        monkeypatch.setattr(hire, "build_image", lambda: None)
         egress = SimpleNamespace(check_running=lambda: None)
-        return solo.solve_alone("a", "failed", date(2026, 1, 8), evidence, repo, tmp_path / "work", budget, egress, "claude-haiku-5-5")
+        return solo.solve_alone("a", "failed", date(2026, 1, 8), evidence, repo, tmp_path / f"work-{uuid4().hex}", budget, egress, "claude-haiku-5-5")
 
     run.budget = budget
     return run
@@ -222,8 +235,8 @@ def test_a_turn_becomes_a_diagnosis_and_a_patch(solve_with) -> None:
 
 
 def test_a_turn_without_an_answer(solve_with) -> None:
-    solved = solve_with({"answer": None, "gave_up": "why"})
-    assert (solved.patch, solved.gave_up) == (None, "why") and solve_with.budget.left("a") == Decimal("0.40")
+    solved = solve_with({"answer": None, "gave_up": NO_ANSWER})
+    assert (solved.patch, solved.gave_up) == (None, NO_ANSWER) and solve_with.budget.left("a") == Decimal("0.40")
 
 
 @pytest.mark.parametrize(
@@ -242,7 +255,7 @@ def test_what_comes_back_is_checked_again(solve_with, result: dict, options: dic
 
 
 def test_a_turn_that_says_nothing_keeps_the_money(solve_with) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(TurnFailed, match="no result"):
         solve_with(None)
     assert solve_with.budget.left("a") == 0
     with pytest.raises(BudgetExceeded, match="nothing is left"):
@@ -257,7 +270,7 @@ def test_without_squid_no_money_is_set_aside(repo: Path, evidence: Path, tmp_pat
 
 
 def test_a_huge_file_or_a_pipe_is_not_read(tmp_path: Path) -> None:
-    (tmp_path / "huge").write_bytes(b"x" * (solo.MAX_FILE + 1))
+    (tmp_path / "huge").write_bytes(b"x" * (hire.MAX_FILE + 1))
     with pytest.raises(ValueError, match="not a plain file"):
         read_plain_file(tmp_path / "huge")
     os.mkfifo(tmp_path / "pipe")
@@ -270,5 +283,5 @@ def test_the_copy_of_the_evidence_follows_no_link(tmp_path: Path) -> None:
     (tmp_path / "label.json").write_text("what really happened")
     (tmp_path / "bundle/a.txt").write_text("a")
     (tmp_path / "bundle/link.txt").symlink_to("../label.json")
-    solo._copy_bundle(tmp_path / "bundle", tmp_path / "copy")
+    hire.copy_bundle(tmp_path / "bundle", tmp_path / "copy")
     assert [path.name for path in (tmp_path / "copy").iterdir()] == ["a.txt"]
