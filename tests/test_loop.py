@@ -14,7 +14,7 @@ from pitwall import llm as llm_module
 from pitwall.agents import loop
 from pitwall.agents.loop import NO_ANSWER, Tool, ToolError, run_turn
 from pitwall.budget import Purse, Usage
-from pitwall.llm import AnthropicLLM, LLMError, RecordedLLM, Recorder, check_tools, choose
+from pitwall.llm import AnthropicLLM, LLMError, RecordedLLM, Recorder, Reply, check_tools, choose
 
 D = Decimal
 
@@ -277,6 +277,21 @@ def test_the_kind_of_an_error_is_one_word_of_the_api() -> None:
 def test_one_call_does_not_take_the_whole_turn() -> None:
     client = real(lambda r: None)._client
     assert client.timeout == llm_module.CALL_SECONDS and client.max_retries == 0
+
+
+def test_text_that_cannot_be_sent_is_the_fault_of_the_model(tmp_path: Path) -> None:
+    half = reply(use("double", 1, "a"), {"type": "text", "text": "\ud800"})
+    sent = iter([half])
+
+    class Half:
+        model = "claude-haiku-5-5"
+
+        def complete(self, system, messages, tools, max_tokens):
+            first = next(sent, None)
+            return Reply(first["content"], "tool_use", Usage()) if first else real(None).complete(system, messages, tools, max_tokens)
+
+    result = run_turn(Half(), "s", "p", TOOLS, FINISH, Purse(D("1")))
+    assert (result.gave_up, result.broken) == (llm_module.UNSENDABLE, False)
 
 
 def test_a_lost_connection_may_have_cost_something() -> None:

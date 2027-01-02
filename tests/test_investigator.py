@@ -90,6 +90,13 @@ def test_a_message_in_another_wrapping_is_understood(folders: Path, sent: dict) 
     assert spoken.message.type == "diagnosis"
 
 
+def test_nonsense_as_text_goes_back(folders: Path) -> None:
+    calls = [{"type": "tool_use", "id": "a", "name": "finish", "input": {"message": text}} for text in ("[" * 100_000, "{")]
+    (folders / "r.jsonl").write_text("".join(json.dumps({"content": [call], "stop_reason": "tool_use"}) + "\n" for call in calls))
+    spoken = speak(RecordedLLM(folders / "r.jsonl"), "investigator", [OPENED], folders, Decimal("0.5"), 20, 1_000)
+    assert spoken.message is None and not spoken.result.broken
+
+
 def test_a_long_quote_goes_back(turn) -> None:
     spoken, llm = turn(DIAGNOSIS | {"evidence": [GOOD | {"quote": "x" * 301}]}, DIAGNOSIS)
     assert "at most 300" in returned(llm) and spoken.message

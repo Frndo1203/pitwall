@@ -13,18 +13,20 @@ from decimal import Decimal
 from pathlib import Path
 
 from pitwall.agent_container import TurnFailed
+from pitwall.agents.loop import NO_TIME
 from pitwall.budget import Budget
 from pitwall.coordinator import Team
 from pitwall.docker import DockerError
 from pitwall.egress import Egress, EgressError
+from pitwall.git import git
 from pitwall.keychain import read_key
-from pitwall.messages import Diagnosis, parse
-from pitwall.thread import Thread
+from pitwall.messages import CallHuman, Diagnosis, parse
+from pitwall.thread import BrokenThread, Thread
 from pitwall_lab import incident, scoring
 from pitwall_lab.bundle import save_incident
 from pitwall_lab.incident import FAILURE_DAY, FaultSpec
 from pitwall_lab.label import Label, load_catalog
-from pitwall_lab.measure import Stopped, cuts, measure
+from pitwall_lab.measure import Stopped, cuts, measure, session
 
 ENOUGH = Decimal(13) / 15  # decided before the first run. See DESIGN.md, "Is the small model enough?"
 CHECK = "assert_invoices_complete"
@@ -49,9 +51,6 @@ if not args.pay:
     print("Nothing was called. Add --pay to do it.")
     raise SystemExit
 
-block = f"{args.folder.name}/"
-
-
 def prepare() -> dict[str, Path]:
     """Each incident once. One that was cut in the middle is built again."""
     saved = {}
@@ -68,45 +67,73 @@ def prepare() -> dict[str, Path]:
     return saved
 
 
-def run_once(field: str, number: int, run: Path, account: str) -> dict:
+def run_once(field: str, run: Path, account: str) -> str | None:
+    """One turn. What it said is in the thread, and the marks are read from there."""
     folder = saved[field]
     label = Label.model_validate_json((folder / "incident/label.json").read_text())
     thread = Thread.create(run / "thread.jsonl")
     text = f"The task `dbt_build` of the DAG `acme_daily` failed for {FAILURE_DAY}: the check `{CHECK}` failed."
     opened = {"type": "opened", "from": "opener", "text": text, "incident_id": label.incident_id, "task": "acme_daily.dbt_build"}
     thread.post(parse(opened | {"ds": str(FAILURE_DAY), "check": CHECK}))
-    team = Team(folder / "incident/bundle", folder / "lab/acme", run / "turns", budget, egress, args.model, block + account, ("investigator",))
-    started = time.monotonic()
     try:
-        said = thread.post(team.speak(thread))
+        team = Team(folder / "incident/bundle", folder / "lab/acme", run / "turns", budget, egress, args.model, f"{block}/{account}", ("investigator",))
+        message = team.speak(thread)
+        if not team.calls:
+            return f"nobody was asked: {message.text}"
+        thread.post(message)
     except (TurnFailed, DockerError, EgressError) as error:
-        print(field, number, "cut:", error, flush=True)
-        return {"broken": str(error)}
+        print(field, run.name, "cut:", error, flush=True)
+        return str(error)
+    return None
+
+
+def result_of(field: str, run: Path) -> dict | None:
+    try:
+        thread = Thread.open(run / "thread.jsonl")
+    except (FileNotFoundError, BrokenThread):
+        return None
+    if len(thread.messages) < 2:
+        return None
+    said, used = thread.messages[1], json.loads((run / "turns/used.json").read_text())
+    label = Label.model_validate_json((saved[field] / "incident/label.json").read_text())
     diagnosis = said if isinstance(said, Diagnosis) else None
     marks = scoring.grade(label, diagnosis, None, False)
-    row = {"field": field, "run": number, "L1": marks["L1"], "L2": marks["L2"], "right": marks["L1"] and marks["L2"]}
-    row |= {"confidently wrong": scoring.confidently_wrong(label, diagnosis), "answered": diagnosis is not None}
-    row |= {"cost": str(team.cost), "seconds": round(time.monotonic() - started), "calls": team.calls, "tool_calls": team.tool_calls}
-    print(field, number, "right" if row["right"] else "WRONG", row["cost"], f"{row['seconds']} s", said.type, flush=True)
-    return row | {"said": said.to_dict()}
+    row = {"L1": marks["L1"], "L2": marks["L2"], "right": marks["L1"] and marks["L2"]}
+    row |= {"confidently wrong": scoring.confidently_wrong(label, diagnosis)}
+    row |= {"out_of_time": isinstance(said, CallHuman) and said.open == NO_TIME}
+    return row | used | {"said": said.to_dict()}
 
 
-saved = prepare()
-Egress().stop()  # what a cut run left behind, with any turn that still runs
-egress = Egress.start(read_key)
+def version() -> str:
+    """The commit that runs. Changed files would make it a lie."""
+    root = Path(__file__).parents[1]
+    if git(root, "status", "--porcelain").strip():
+        raise SystemExit("There are changes that are not committed, so nobody could tell later what was measured.")
+    return git(root, "rev-parse", "HEAD").strip()
+
+
 try:
-    rows = measure(args.folder / "runs", saved, args.times, run_once, lambda: budget.total(block) + Decimal("0.50") <= args.cap)
+    with session(args.folder, model=args.model, code=version(), times=str(args.times)) as block:
+        saved = prepare()
+        Egress().stop()  # what a cut run left behind, with any turn that still runs
+        egress = Egress.start(read_key)
+        try:
+            may_spend = lambda: budget.total(f"{block}/") + Decimal("0.50") <= args.cap  # noqa: E731
+            rows = measure(args.folder / "runs", saved, args.times, run_once, result_of, may_spend)
+        finally:
+            egress.stop()
+            print(f"Cost: US$ {budget.total(f'{block}/')}. Spent this month: US$ {budget.month_total(month)}")
+            for cut in cuts(args.folder / "runs"):
+                print("Cut, not counted:", cut)
 except Stopped as stopped:
-    raise SystemExit(f"Not complete: {stopped}. Run it again with the same folder to go on.") from None
-finally:
-    egress.stop()
-    print(f"Cost: US$ {budget.total(block)}. Spent this month: US$ {budget.month_total(month)}")
-    for cut in cuts(args.folder / "runs"):
-        print("Cut, not counted:", cut)
+    raise SystemExit(f"Not complete: {stopped}.") from None
 
 (args.folder / "results.json").write_text(json.dumps(rows, indent=2))
+for row in rows:
+    wrong = " CONFIDENTLY WRONG" if row["confidently wrong"] else ""
+    print(f"{row['name']} {row['number']}: {'right' if row['right'] else 'not right'}{wrong}, {row['said']['type']}, US$ {row['cost']}, {row['seconds']:.0f} s, {row['calls']} calls, {row['tool_calls']} tool calls")
 for field in saved:
-    mine = [row for row in rows if row["field"] == field]
+    mine = [row for row in rows if row["name"] == field]
     print(f"{field}: L1 {sum(row['L1'] for row in mine)} of {len(mine)}, L2 {sum(row['L2'] for row in mine)} of {len(mine)}")
 right, wrong = sum(row["right"] for row in rows), sum(row["confidently wrong"] for row in rows)
 enough = right >= ENOUGH * len(rows) and not wrong

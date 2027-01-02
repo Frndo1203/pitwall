@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from pitwall.budget import BudgetExceeded, Purse, Usage, cost, worst_case
-from pitwall.llm import CALL_SECONDS, LLM, MAX_BODY, Json, LLMError, Reply
+from pitwall.llm import CALL_SECONDS, LLM, MAX_BODY, UNSENDABLE, Json, LLMError, Reply
 
 MAX_TOKENS = 8_000  # of one reply, with the model's thinking
 FRAMING = 1_000  # tokens the API adds around a request with tools. The price page says 285
@@ -26,7 +26,7 @@ TOO_LONG = "the conversation is too long for one request"
 REPLIES_TOO_LONG = "the model's replies were too long"
 NO_TIME = "the time of the turn is over"
 NO_MONEY = "the next call could pass the limit of cost"
-REASONS = {NO_ANSWER, REFUSED, TOO_LONG, REPLIES_TOO_LONG, NO_TIME, NO_MONEY}
+REASONS = {NO_ANSWER, REFUSED, TOO_LONG, REPLIES_TOO_LONG, NO_TIME, NO_MONEY, UNSENDABLE}
 
 
 class ToolError(Exception):
@@ -95,7 +95,7 @@ def run_turn(
         except LLMError as error:
             if not error.billed:
                 purse.settle(reservation, Decimal(0))
-            result.broken = True
+            result.broken = error.ours
             return _give_up(result, purse, str(error))
         purse.settle(reservation, cost(llm.model, reply.usage))
         result.calls += 1

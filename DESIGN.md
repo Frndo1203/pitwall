@@ -625,7 +625,8 @@ on each of the 3 training incidents.
 - The sign that Haiku is not enough: fewer than 13 of 15 right, or a single answer that is confidently wrong.
 - Then Sonnet 5.6 runs on the same incidents with the same prompt, and the author sees both results and decides. If the
   model changes, it changes for every arm.
-- A run that fails because of us (network, Docker, our code) is repeated and reported, and does not count.
+- A run that fails because of us (network, Docker, our code) is repeated and reported, and does not count. So does one
+  whose time ran out while the computer slept. Everything that the model did say counts.
 
 The limit is a judgement, not a proof. An agent that is right 80% of the time still gets 13 of 15 in 4 of 10 tries, and
 one that is right 95% of the time misses it in 1 of 25. And the three incidents are one fault. So 15 of 15 only says that

@@ -71,7 +71,7 @@ class _Say(Arguments):
         if isinstance(data, dict) and isinstance(data.get("message"), str):
             try:
                 data = {"message": json.loads(data["message"])}
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         return {"message": data} if isinstance(data, dict) and "message" not in data and "type" in data else data
 
