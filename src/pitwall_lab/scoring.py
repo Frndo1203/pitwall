@@ -19,14 +19,18 @@ def run_reference(seed: int, work_dir: Path) -> None:
 
 
 def tables_match(work_dir: Path, reference_dir: Path) -> bool:
-    """True if every final table has the same columns and rows. Each folder holds a `warehouse.duckdb`."""
+    """True if every final table has the same columns, types and rows. Each folder holds a `warehouse.duckdb`."""
     return _final_tables(work_dir) == _final_tables(reference_dir)
 
 
-def _final_tables(folder: Path) -> dict[str, Counter[str]]:
+def _final_tables(folder: Path) -> dict[str, tuple[dict[str, str], Counter[str]]]:
     command = copy_command("/tmp/copy.duckdb", ACME / "dbt")
     code, output = run_container(ACME_IMAGE, command, {folder.resolve(): "/srv/warehouse:ro"})
     if code:
         raise RuntimeError(f"cannot read the tables of {folder}: {output[-300:]}")
-    tables = {name: rows for name, rows in json.loads(output).items() if name.startswith("analytics.")}
-    return {name: Counter(json.dumps(row, sort_keys=True) for row in rows) for name, rows in tables.items()}
+    content = json.loads(output)
+    return {
+        name: (content["types"][name], Counter(json.dumps(row, sort_keys=True) for row in rows))
+        for name, rows in content["rows"].items()
+        if name.startswith("analytics.")
+    }

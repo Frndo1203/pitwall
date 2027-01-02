@@ -54,6 +54,8 @@ def test_a_listed_file_may_change(repo: Path, file: str) -> None:
         "dbt/models/custom.py",
         "dbt/models.sql",
         "dbt/models/Extra.sql",
+        "dbt/models/Staging/extra.sql",
+        "dbt/models/extra.sql.py",
         "dbt/models/.sql",
         "dbt/macros/count.sql",
         "dbt/dbt_project.yml",
@@ -101,7 +103,7 @@ def test_removed_lines_count_too_and_files_add_up(repo: Path) -> None:
     assert problems(repo, change) == [f"{removed + 41} changed lines, and the limit is 80"]
 
 
-@pytest.mark.parametrize("text", ["a = 1\rb = 2\n", "a = 1\x0cb = 2\n", "a = 1\u2028b = 2\n", "\0\n", "# \u202e\n", "#" * 301])
+@pytest.mark.parametrize("text", ["a = 1\rb = 2\n", "a = 1\x0cb = 2\n", "a = 1\u2028b = 2\n", "\0\n", "#" * 301, *(f"# {c}\n" for c in "\u202e\u200b\ufe0f\u034f\u3164\u2800\ue000\U000e0120")])
 def test_lines_hidden_from_git_are_refused(repo: Path, text: str) -> None:
     """Git counts one line in each of these."""
     assert problems(repo, append(repo / INGESTION / "load.py", text)) == [
@@ -134,16 +136,37 @@ def test_a_file_name_cannot_carry_a_message(repo: Path) -> None:
     assert "\n" not in problem and len(problem) < 200
 
 
-def test_a_broken_tree_is_refused(repo: Path) -> None:
-    """Git's own commands never write these, but its plumbing does."""
-    base = git(repo, "rev-parse", "HEAD").strip()
-    blob = git(repo, "rev-parse", "HEAD:dbt/dbt_project.yml").strip()
-    entry = b"100644 load.py\0" + bytes.fromhex(blob)
-    (repo / "tree").write_bytes(entry * 2)
+def commit_entries(repo: Path, *names: str) -> str:
+    """A commit whose root folder has files with these names. Git's usual commands never write some of them."""
+    blob = bytes.fromhex(git(repo, "rev-parse", "HEAD:dbt/dbt_project.yml").strip())
+    (repo / "tree").write_bytes(b"".join(f"100644 {name}\0".encode() + blob for name in names))
     tree = git(repo, "hash-object", "-t", "tree", "-w", "--literally", "tree").strip()
+    (repo / "tree").unlink()
     who = {f"GIT_{role}_{key}": "x@x" for role in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")}
-    commit = git(repo, "commit-tree", tree, "-p", base, "-m", "x", env=who).strip()
-    assert check_patch(repo, base, commit) == ["git finds an error in the commit"]
+    return git(repo, "commit-tree", tree, "-p", "HEAD", "-m", "x", env=who).strip()
+
+
+@pytest.mark.parametrize("names", [("load.py", "load.py"), ("..",), (".git",), ("dbt/models/a.sql",)])
+def test_a_broken_folder_is_refused_and_harms_no_later_patch(repo: Path, names: tuple[str, ...]) -> None:
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (problem,) = check_patch(repo, base, commit_entries(repo, *names))
+    assert problem == "the commit has a folder that git itself would never write"
+    assert problems(repo, append(repo / INGESTION / "load.py", "#\n")) == []
+
+
+def test_a_replaced_commit_is_read_as_it_is(repo: Path) -> None:
+    """`git replace` shows one commit when asked for another."""
+    base = git(repo, "rev-parse", "HEAD").strip()
+    append(repo / "dags/acme_daily.py", "x\n")()
+    bad = commit_all(repo)
+    git(repo, "reset", "--quiet", "--hard", base)
+    append(repo / INGESTION / "load.py", "#\n")()
+    git(repo, "replace", bad, commit_all(repo))
+    assert check_patch(repo, base, bad) == ["'dags/acme_daily.py': not on the list of editable files"]
+
+
+def test_ordinary_text_is_readable(repo: Path) -> None:
+    assert problems(repo, append(repo / INGESTION / "load.py", "# São Paulo \u2014 caf\u00e9 \u2192 \u201cR$ 10\u201d\n\tx = 1\n")) == []
 
 
 def test_no_change_of_code_is_allowed(repo: Path) -> None:

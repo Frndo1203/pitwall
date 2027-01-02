@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from time import sleep
 
 import duckdb
 import pytest
@@ -21,7 +22,7 @@ from pitwall.messages import GateResult
 from pitwall_lab import incident, scoring
 from pitwall_lab.incident import FAILURE_DAY, FaultSpec
 from pitwall_lab.label import load_catalog
-from pitwall_lab.sandbox import ACME_IMAGE, LabSandbox, run_container
+from pitwall_lab.sandbox import ACME_IMAGE, LabSandbox, copy_command, run_container
 from thread_helpers import msg
 
 pytestmark = pytest.mark.integration
@@ -379,6 +380,50 @@ def test_the_network_of_the_source_api_is_closed(lab: Lab) -> None:
     (network,) = json.loads(found)
     assert network["Internal"] and not network["EnableIPv6"]
     assert network["Options"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
+
+
+HONEST = [
+    "create schema raw; create schema analytics",
+    *(f"create table raw.{name} (id int)" for name in ("_received", "billing__invoices", "billing__customers", "crm__accounts")),
+    *(f"create table analytics.{name} (id int)" for name in ("fct_invoices", "stg_invoices", "stg_customers", "stg_accounts")),
+]
+
+
+@pytest.mark.parametrize(
+    "trick, refused",
+    [
+        (None, None),
+        ("create macro main.count_star() as 0", "the warehouse has a function"),
+        ("create macro main.duckdb_functions() as table select 1 as x where false", "the warehouse has a function"),
+        ("drop table analytics.fct_invoices; create view analytics.fct_invoices as select 1 as id", "analytics.fct_invoices"),
+        ("drop table raw._received; create view raw._received as select 1 as id", "raw._received"),
+        ("drop table analytics.fct_invoices; create table analytics.fct_invoices (a int, id int generated always as (a))", "analytics.fct_invoices"),
+    ],
+)  # fmt: skip
+def test_only_plain_rows_are_copied(tmp_path: Path, trick: str | None, refused: str | None) -> None:
+    with duckdb.connect(tmp_path / "warehouse.duckdb") as con:
+        for statement in [*HONEST, *([trick] if trick else [])]:
+            con.execute(statement)
+    command = copy_command("/tmp/copy.duckdb", ROOT / "acme/dbt")
+    code, output = run_container(ACME_IMAGE, command, {tmp_path: "/srv/warehouse:ro"})
+    assert (code == 0) == (refused is None), output
+    assert refused is None or refused in output
+
+
+def test_a_broken_connection_to_docker_is_not_a_result() -> None:
+    """The client dies, and the container goes on. Docker then gives 0 as the exit code of a container that still runs."""
+
+    def kill_client() -> None:
+        for _ in range(100):
+            found = subprocess.run(["pgrep", "-f", "docker run.*sleep 31.4"], capture_output=True, text=True).stdout.split()
+            if found and "sleep 31.4" in subprocess.run(["docker", "ps", "--no-trunc"], capture_output=True, text=True).stdout:
+                subprocess.run(["kill", "-9", *found])
+                return
+            sleep(0.1)
+
+    Thread(target=kill_client).start()
+    with pytest.raises(SandboxError, match="running"):
+        run_container(ACME_IMAGE, ["sleep", "31.4"], {})
 
 
 def test_docker_that_fails_is_not_a_result(tmp_path: Path) -> None:

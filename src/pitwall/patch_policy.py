@@ -4,6 +4,7 @@ import re
 import subprocess
 import unicodedata
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pitwall.git import git, git_bytes
 
@@ -20,10 +21,8 @@ def check_patch(repo: Path, base: str, commit: str) -> list[str]:
     """What is wrong with the patch. `base` and `commit` are full hashes."""
     if commit == base:
         return []  # no change of code: the repair is only actions
-    try:
-        git(repo, "fsck", "--strict", "--no-dangling", "--no-progress", commit)
-    except subprocess.CalledProcessError:
-        return ["git finds an error in the commit"]  # for example, a folder with the same name twice
+    if not _is_well_formed(repo, commit):
+        return ["the commit has a folder that git itself would never write"]
     problems = []
     # Commits in between would reach `main` too, and nobody would have looked at them.
     if git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:] != [base]:
@@ -53,6 +52,18 @@ def is_editable(path: str) -> bool:
     return path in EDITABLE or MODEL.fullmatch(path) is not None
 
 
+def _is_well_formed(repo: Path, commit: str) -> bool:
+    """Git's plumbing can store a folder that lists a name twice, a file named `..`, or one with a `/` in its name."""
+    with TemporaryDirectory() as folder:
+        try:
+            git(repo, "read-tree", commit, env={"GIT_INDEX_FILE": f"{folder}/index"})  # refuses `..` and `.git`
+        except subprocess.CalledProcessError:
+            return False
+    paths = git(repo, "ls-tree", "-r", "-t", "-z", "--name-only", commit).split("\0")[:-1]
+    folders = {path.rpartition("/")[0] for path in paths} - {""}
+    return len(set(paths)) == len(paths) and folders <= set(paths)
+
+
 def _is_readable(repo: Path, blob: str) -> bool:
     """A person must be able to read the patch. Git ends a line at \\n only, and Python also at \\r or \\f,
     so one line for git could be a whole program."""
@@ -61,5 +72,13 @@ def _is_readable(repo: Path, blob: str) -> bool:
     except UnicodeDecodeError:
         return False
     lines = text.removesuffix("\n").split("\n") if text else []
-    hidden = any(unicodedata.category(char) in ("Cc", "Cf") and char not in "\n\t" for char in text)
-    return not hidden and lines == text.splitlines() and all(len(line) <= MAX_LINE for line in lines)
+    return all(map(_is_visible, text)) and lines == text.splitlines() and all(len(line) <= MAX_LINE for line in lines)
+
+
+def _is_visible(char: str) -> bool:
+    """A list of what may appear. Unicode has too many invisible characters, and they can spell a hidden message."""
+    if char.isascii():
+        return char.isprintable() or char in "\n\t"
+    if unicodedata.category(char)[0] in "PSN":  # punctuation, symbols and digits
+        return char != "\u2800"  # an empty braille cell
+    return unicodedata.name(char, "").startswith("LATIN ")

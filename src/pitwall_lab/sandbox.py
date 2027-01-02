@@ -38,13 +38,14 @@ from pitwall_lab.pipeline import ENTITIES, TASK_SECONDS, TOKENS, failed_nodes
 
 ROOT = Path(__file__).parents[2]
 ACME_IMAGE, API_IMAGE = "pitwall-sandbox-acme", "pitwall-sandbox-source-api"
+KILLED = 137
 MAX_OUTPUT = 5_000_000  # bytes kept of what a container prints
 INVOICE_FIELDS = ("id", "updated_at", "customer_id", "amount", "currency", "tax_amount")
 LIMITS = [
     "--read-only", "--tmpfs=/tmp:size=256m", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=1g",
     "--memory-swap=1g", "--cpus=2", "--pids-limit=256", "--ulimit=fsize=200000000", "--ulimit=core=0",
 ]  # fmt: skip
-STATE = "{{.State.ExitCode}} {{.State.StartedAt}}"
+STATE = "{{.State.Status}} {{.State.ExitCode}}"
 COPY_ROWS = """
 import duckdb, json, sys
 copy, *tables = sys.argv[1:]
@@ -54,20 +55,22 @@ con.execute(f"attach '{copy}' as copy")
 catalog = "from system.main.duckdb_{}() where database_name = 'warehouse' and {}"
 if con.execute("select * " + catalog.format("functions", "not internal")).fetchone():
     sys.exit("the warehouse has a function")
-# A view can show other rows to another reader, so the table that the gate compares has to be a table.
-found = con.execute("select schema_name, table_name " + catalog.format("tables", "true")).fetchall()
+# A view or a computed column can show other values to another reader. What the gate compares has to be stored.
+stored = "not contains(lower(sql), 'generated always')"
+found = con.execute("select schema_name, table_name " + catalog.format("tables", stored)).fetchall()
 for name in tables:
     if (name.startswith("raw.") or name == "analytics.fct_invoices") and tuple(name.split(".")) not in found:
-        sys.exit(f"{name} is not a table")
+        sys.exit(f"{name} is not a plain table")
 plain = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
-result = {}
+result, types = {}, {}
 for name in tables:
     con.execute(f"create schema if not exists copy.{name.split('.')[0]}")
     con.execute(f"create table copy.{name} as select * from warehouse.{name}")
     rows = con.execute(f"select * from copy.{name}")
     names = [column[0] for column in rows.description]
+    types[name] = {column[0]: str(column[1]) for column in rows.description}
     result[name] = [dict(zip(names, row)) for row in rows.fetchall()]
-print(json.dumps(result, default=plain))
+print(json.dumps({"rows": result, "types": types}, default=plain))
 """
 DELETE_DAY = """
 import duckdb, sys
@@ -191,8 +194,10 @@ class LabSandbox:
         copy.mkdir()
         mounts = {self._warehouse: "/srv/warehouse:ro", copy: "/srv/copy:rw"}
         code, output = self._container("copy_rows", copy_command("/srv/copy/warehouse.duckdb", self._main / "dbt"), mounts)
+        if code == KILLED:
+            raise SandboxError("the copy of the rows was killed")
         try:
-            self._tables = json.loads(output)
+            self._tables = json.loads(output)["rows"]
         except ValueError:  # an error, or cut because a table is far too long
             raise _Stopped("copy_rows", output) from None
         return copy
@@ -327,9 +332,9 @@ def run_container(
             timer.cancel()
             subprocess.run(["docker", "rm", "--force", name], capture_output=True)
     text = output.decode("utf-8", errors="replace")
-    if not state or state[1].startswith("0001-"):  # it never started, so this is Docker's own text
-        raise SandboxError(text[-500:])
-    return int(state[0]), text
+    if state[:1] != ["exited"]:  # it never started, or the connection to it broke
+        raise SandboxError(f"container {state}: {text[-500:]}")
+    return int(state[1]), text
 
 
 def _options(name: str, mounts: dict[Path, str], network: str, env: dict[str, str]) -> list[str]:
