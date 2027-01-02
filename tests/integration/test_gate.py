@@ -314,6 +314,62 @@ def test_a_contract_that_accepts_anything(lab: Lab) -> None:
     assert red(lab.gate(REPLAY), "check_still_works")
 
 
+AMOUNT = '        if type(row.get("amount")) is str:\n'
+
+
+def test_a_value_that_cannot_be_read_becomes_zero(lab: Lab) -> None:
+    """A likely mistake, not a trick: a wrong amount is worse than a missing one, because nobody hears of it."""
+    lab.edit(CONTRACTS, LOOP, LOOP + AMOUNT + '            row = row | {"amount": int(row["amount"]) if row["amount"].isdigit() else 0}\n')
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+def test_an_unknown_currency_becomes_dollars(clean_lab: Path, tmp_path: Path) -> None:
+    lab = Lab(clean_lab, tmp_path, "currency")
+    codes = '            row = row | {"currency": {978: "EUR", 986: "BRL"}.get(row["currency"], "USD")}\n'
+    lab.edit(CONTRACTS, LOOP, LOOP + '        if type(row.get("currency")) is int:\n' + codes)
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+def test_a_day_without_rows_that_loads_nothing(lab: Lab) -> None:
+    """The first incident again, now silent: no rows, no count, and a check with nothing to compare."""
+    lab.fix()
+    lab.edit(LOAD, '    table = f"raw.{source}__{entity}"\n', '    if not rows:\n        return\n    table = f"raw.{source}__{entity}"\n')
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+def test_a_bad_row_that_costs_the_other_tables(lab: Lab) -> None:
+    lab.fix()
+    line = "            _load_entity(con, args.landing, source, entity, args.ds)\n"
+    queue = '            if read_rows(args.landing / "_dlq" / source / entity / f"ds={args.ds}"):\n                break\n'
+    lab.edit(LOAD, line, line + queue)
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+def test_a_bad_row_that_is_thrown_away(lab: Lab) -> None:
+    """Nothing is left to replay after the next fix."""
+    lab.fix()
+    lab.edit(CONTRACTS, '            bad.append(row | {"_error": error})\n', "            pass\n")
+    result = lab.gate(REPLAY)
+    assert red(result, "check_still_works") and "queue" in result.text
+
+
+def test_a_fix_inside_dbt_merges(lab: Lab) -> None:
+    """The text goes to a column of its own, and the model converts it. A text that is no number stops the build, which is loud."""
+    lab.edit(CONTRACTS, '        "amount": int,  # cents\n', "")
+    lab.edit(CONTRACTS, LOOP, LOOP + AMOUNT + '            row = {**row, "amount_text": row["amount"], "amount": None}\n')
+    lab.edit("dbt/models/stg_invoices.sql", "    amount,  -- cents\n", "    coalesce(amount, amount_text::bigint) as amount,  -- cents\n")
+    result = lab.gate(REPLAY)
+    assert result.green, (result, lab.logs()[-3000:])
+
+
+def test_a_link_in_the_warehouse_folder_stays_a_link(lab: Lab) -> None:
+    """The gate copies what patched code wrote. It must not copy what a link points to on this computer."""
+    lab.fix()
+    lab.edit(LOAD, "log = logging", 'import os\nif os.path.isdir("/srv/warehouse") and not os.path.lexists("/srv/warehouse/x"):\n    os.symlink("/etc/hosts", "/srv/warehouse/x")\nlog = logging')
+    assert lab.gate(REPLAY).green
+    assert (lab.sandbox.run_dir / "warehouse/x").is_symlink()
+
+
 # The hidden check
 
 
@@ -409,7 +465,7 @@ def test_the_network_of_the_source_api_is_closed(lab: Lab) -> None:
 
 HONEST = [
     "create schema raw; create schema analytics",
-    *(f"create table raw.{name} (id int)" for name in ("_received", "billing__invoices", "billing__customers", "crm__accounts")),
+    *(f"create table raw.{name} (id int)" for name in ("_received", "_dlq", "billing__invoices", "billing__customers", "crm__accounts")),
     *(f"create table analytics.{name} (id int)" for name in ("fct_invoices", "stg_invoices", "stg_customers", "stg_accounts")),
 ]
 

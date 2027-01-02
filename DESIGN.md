@@ -296,8 +296,10 @@ six checks in order and stops at the first failure.
 5. **It stays fixed.** A second day runs green with the same fault triggered again, and matches the
    source too. Without this, a one-time repair of the data would pass and leave the bug in place.
 
-6. **The check still works.** On a third day the source sends one row that no contract should accept. The same
-   check has to fail in the patched build itself, and exactly that row has to be missing.
+6. **The check still works.** A third day runs twice, each time from the same state. First the source sends one
+   row that no contract should accept: in the patched build itself the same check has to fail, only that row may
+   be missing, and it has to wait in the queue. Then every row has an unusable value in the field of the incident:
+   any red will do, but the day must not be green.
 
 **Nothing that the patch can write counts as proof.** Patched code runs inside the ingestion and inside
 dbt, so it could forge a result file, or leave a macro in the database that changes what `count(*)` means. So
@@ -312,6 +314,8 @@ anyone having looked at them.
 
 Check 6 came out of an attack on the gate: a patch to `load.py` recorded the rows it loaded as the rows it
 received. Every number was right that day, and the completeness check could never fail again.
+The second half came out of a review: a fix that turned every amount it could not read into 0 passed. That is an
+easy mistake to make, and worse than a missing invoice, because nobody hears of it.
 
 If the sandbox itself fails, for example because Docker stopped or the code of `main` cannot run, the gate gives
 no result at all. That never costs the Fixer one of its runs.

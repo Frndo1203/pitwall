@@ -54,12 +54,37 @@ def test_equal_tables_match_and_the_day_comes_first(source: Path) -> None:
     assert compare(tables(), source, date.fromisoformat(DAY))[0] == Count(f"fct_invoices {DAY}", 2, 2)
 
 
-@pytest.mark.parametrize(
-    "table, field", [("stg_invoices", "amount"), ("stg_customers", "company_name"), ("stg_accounts", "industry")]
-)
-def test_the_other_tables_count_too(source: Path, table: str, field: str) -> None:
+COLUMNS = {
+    "stg_invoices": ("id", "updated_at", "customer_id", "amount", "currency", "tax_amount"),
+    "stg_customers": ("id", "updated_at", "company_name", "crm_account_id"),
+    "stg_accounts": ("id", "updated_at", "industry"),
+}
+
+
+@pytest.mark.parametrize("table, field", [(table, field) for table, fields in COLUMNS.items() for field in fields])
+def test_every_column_of_the_other_tables_counts(source: Path, table: str, field: str) -> None:
     assert wrong(source, **{table: [*ROWS[:2], ROWS[2] | {field: "WRONG"}]}) == [Count(f"{table} {DAY}", 2, 1)]
+
+
+@pytest.mark.parametrize("table", COLUMNS)
+def test_extra_and_old_rows_of_the_other_tables_count(source: Path, table: str) -> None:
     assert wrong(source, **{table: [*ROWS, ROWS[2]]}) == [Count(f"{table} {DAY}", 2, 3)]
+    assert wrong(source, **{table: ROWS[1:]}) == [Count(f"{table} {BEFORE}", 1, 0)]
+    assert wrong(source, **{table: [*ROWS, in_table(9, "2026-02-01")]}) == [Count(f"{table} on other days", 0, 1)]
+
+
+def test_a_broken_row_is_missing_and_queued(source: Path) -> None:
+    def wrong_without_inv_3(rows: list[dict], queue: list[dict]) -> list[str]:
+        # In this fixture every table has the same rows, so the broken one has to be missing from each.
+        content = tables(rows, stg_invoices=rows, stg_customers=rows, stg_accounts=rows) | {"raw._dlq": queue}
+        counts = compare(content, source, date.fromisoformat(DAY), broken_id="inv_3")
+        return [count.name for count in counts if count.expected != count.found]
+
+    queued = [{"ds": DAY, "record": json.dumps({"id": "inv_3"})}]
+    assert wrong_without_inv_3(ROWS[:2], queued) == []
+    assert wrong_without_inv_3(ROWS[:2], []) == ["the broken row in the queue"]
+    assert wrong_without_inv_3(ROWS[:2], [queued[0] | {"ds": BEFORE}]) == ["the broken row in the queue"]
+    assert wrong_without_inv_3(ROWS, queued)[0] == f"fct_invoices {DAY}"
 
 
 @pytest.mark.parametrize(

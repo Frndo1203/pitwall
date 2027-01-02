@@ -285,7 +285,8 @@ Found in the review of Block 4, for this block:
   `feat: gate that merges only after a green re-run`.
 
 **After the review of Block 7**, approved by the author on 2027-01-01, in a pull request of its own: check 3
-compares every final table with the source, and a sixth check breaks one row on purpose and asks for a red. A
+compares every final table with the source, and a sixth check breaks one row on purpose and asks for a red. The review of
+that change added a second case to the sixth check, a day without one usable value in the changed field. A
 later day that the Fixer cannot predict, in check 5, is left for later.
 
 ### Block 7A: Closed networks and Squid

@@ -41,6 +41,9 @@ ACME_IMAGE, API_IMAGE = "pitwall-sandbox-acme", "pitwall-sandbox-source-api"
 KILLED = 137
 MAX_OUTPUT = 5_000_000  # bytes kept of what a container prints
 INVOICE = ("billing", "invoices", ("id", "updated_at", "customer_id", "amount", "currency", "tax_amount"))
+STATE_FOLDERS = ("landing", "warehouse")
+BEHAVIOR = "source_systems/config/source_behavior.json"
+UNUSABLE = {"currency": 0}  # no currency has this number. Other fields get a text that means nothing.
 # Every final table, and what each of its rows must repeat from the source.
 FINAL_TABLES = {
     "fct_invoices": INVOICE,
@@ -120,29 +123,64 @@ class LabSandbox:
     def next_day(self) -> DayOutcome:
         ds = self._ds + timedelta(days=1)
         outcome = self._outcome(ds, lambda: self._ingest(ds, ENTITIES))
-        self.final_tables = self._copy
+        if not outcome.stopped:
+            self.final_tables = self._copy
         return outcome
 
     def lose_a_row(self) -> DayOutcome:
         ds = self._ds + timedelta(days=2)
-        systems = self.run_dir / "source_systems"
-        changes = json.loads((systems / "config/source_behavior.json").read_text())["field_types"]
         # Not the field of the incident: a good fix may convert whatever arrives in it.
-        field = next(name for name in ("customer_id", "currency") if name not in {change["field"] for change in changes})
-        path = systems / f"sources/billing/invoices/{ds}.jsonl"
-        first, *others = path.read_text(encoding="utf-8").splitlines()
-        path.write_text("\n".join([json.dumps(json.loads(first) | {field: {"broken": True}}), *others]) + "\n", encoding="utf-8")
-        # Only the patched build counts here. In production nobody runs the checks of `main` next to it.
-        return self._outcome(ds, lambda: self._ingest(ds, ENTITIES), checks_of_main=False)
+        field = next(name for name in ("customer_id", "currency") if name not in {change["field"] for change in self._changes()})
+        path = self.run_dir / f"source_systems/sources/billing/invoices/{ds}.jsonl"
+        good = path.read_text(encoding="utf-8")
+        first, *others = good.splitlines()
+        row = json.loads(first) | {field: {"broken": True}}
+        path.write_text("\n".join([json.dumps(row), *others]) + "\n", encoding="utf-8")
+        try:
+            self._save_state()
+            # Only the patched build counts here. In production nobody runs the checks of `main` next to it.
+            return self._outcome(ds, lambda: self._ingest(ds, ENTITIES), checks_of_main=False, broken_id=row["id"])
+        except _Stopped as stopped:
+            return stopped.outcome
+        finally:
+            path.write_text(good, encoding="utf-8")
 
-    def _outcome(self, ds: date, work: Callable[[], object], checks_of_main: bool = True) -> DayOutcome:
+    def lose_the_field(self) -> DayOutcome:
+        # The check fails for as long as the broken row is missing, so this day starts from before it.
+        for name in STATE_FOLDERS:
+            (self.run_dir / name).rename(self.run_dir / f"{name}-with-broken-row")
+            (self.run_dir / "saved" / name).rename(self.run_dir / name)
+        ds = self._ds + timedelta(days=2)
+        changes = self._changes()
+        for change in list(changes):
+            value = UNUSABLE.get(change["field"], "n/a")
+            changes.append({**change, "value": value, "effective_from": str(ds)})
+        (self.run_dir / BEHAVIOR).write_text(json.dumps({"field_types": changes}))
+        try:
+            self._ingest(ds, ENTITIES)
+            return DayOutcome(failed=frozenset(self._build()))
+        except _Stopped as stopped:
+            return stopped.outcome
+
+    def _save_state(self) -> None:
+        """Patched code wrote these folders. Links are copied as links, and a file that is not a file is an error."""
+        try:
+            for name in STATE_FOLDERS:
+                shutil.copytree(self.run_dir / name, self.run_dir / "saved" / name, symlinks=True)
+        except OSError:  # also shutil.Error
+            raise _Stopped("save_state") from None
+
+    def _changes(self) -> list[dict[str, Any]]:
+        return json.loads((self.run_dir / BEHAVIOR).read_text())["field_types"]
+
+    def _outcome(self, ds: date, work: Callable[[], object], checks_of_main: bool = True, broken_id: str | None = None) -> DayOutcome:
         try:
             work()
             failed = self._build()
             self._copy_rows()
             if checks_of_main:
                 failed |= self._check_copy()
-            counts = compare(self._tables, self.run_dir / "source_systems", ds)
+            counts = compare(self._tables, self.run_dir / "source_systems", ds, broken_id)
             return DayOutcome(counts=counts, failed=frozenset(failed))
         except _Stopped as stopped:
             return stopped.outcome
@@ -290,11 +328,16 @@ def copy_command(copy: str, project: Path) -> list[str]:
     """Copies the warehouse, and prints every table as JSON."""
     raw = [f"raw.{source}__{entity}" for source, entity in ENTITIES]
     models = [f"analytics.{path.stem}" for path in sorted((project / "models").rglob("*.sql"))]
-    return ["python", "-I", "-c", COPY_ROWS, copy, "raw._received", *raw, *models]
+    return ["python", "-I", "-c", COPY_ROWS, copy, "raw._received", "raw._dlq", *raw, *models]
 
 
-def compare(tables: dict[str, list[dict[str, Any]]], source_systems: Path, ds: date) -> tuple[Count, ...]:
-    """Acme's final tables and received counts against the source files, for every day up to `ds`."""
+def compare(
+    tables: dict[str, list[dict[str, Any]]], source_systems: Path, ds: date, broken_id: str | None = None
+) -> tuple[Count, ...]:
+    """Acme's final tables and received counts against the source files, for every day up to `ds`.
+
+    The invoice `broken_id` must be received and wait in the queue, and not be in a final table.
+    """
     source = {
         (*table, path.stem): [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         for table in ENTITIES
@@ -306,13 +349,16 @@ def compare(tables: dict[str, list[dict[str, Any]]], source_systems: Path, ds: d
     for table, (name, entity, fields) in FINAL_TABLES.items():
         rows = tables[f"analytics.{table}"]
         for day in days:
-            sent = [row | {"updated_at": _utc(row["updated_at"]), "ds": day} for row in source[name, entity, day]]
+            sent = [row | {"updated_at": _utc(row["updated_at"]), "ds": day} for row in source[name, entity, day] if row["id"] != broken_id]
             expected = Counter(_as_text(row, fields) for row in sent)
             found = Counter(_as_text(row, fields) for row in rows if row.get("ds") == day)
             right = (expected & found).total()
             # With every row in place, the rest is rows that should not be there.
             counts.append(Count(f"{table} {day}", expected.total(), right if right < expected.total() else found.total()))
         counts.append(Count(f"{table} on other days", 0, sum(row.get("ds") not in days for row in rows)))
+    if broken_id:
+        queued = sum(json.loads(row["record"]).get("id") == broken_id for row in tables["raw._dlq"] if row["ds"] == str(ds))
+        counts.append(Count("the broken row in the queue", 1, queued))
     received = tables["raw._received"]
     for (name, entity, day), rows in source.items():
         key = {"source": name, "entity": entity, "ds": day}

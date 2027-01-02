@@ -1,4 +1,4 @@
-"""The order of the five checks, and what the Fixer gets to read. The sandbox is a fake one."""
+"""The order of the six checks, and what the Fixer gets to read. The sandbox is a fake one."""
 
 import shutil
 from pathlib import Path
@@ -17,7 +17,8 @@ FULL = Count("fct_invoices", 41, 41)
 SHORT = Count("fct_invoices", 41, 10)
 BROKEN = DayOutcome(counts=(Count("fct_invoices", 41, 0),), failed=frozenset({CHECK}))
 GREEN = DayOutcome(counts=(FULL,))
-RINGS = DayOutcome(counts=(Count("fct_invoices", 41, 40),), failed=frozenset({CHECK}))
+RINGS = DayOutcome(counts=(FULL,), failed=frozenset({CHECK}))  # without the broken row, nothing else is missing
+LOUD = DayOutcome(failed=frozenset({"stg_invoices"}))
 
 
 class FakeSandbox:
@@ -40,6 +41,9 @@ class FakeSandbox:
     def lose_a_row(self) -> DayOutcome:
         return self._next("lose_a_row")
 
+    def lose_the_field(self) -> DayOutcome:
+        return self._next("lose_the_field")
+
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
@@ -61,11 +65,11 @@ def main_of(repo: Path) -> str:
 
 
 def test_green_merges_this_exact_commit(repo: Path, good: str) -> None:
-    sandbox = FakeSandbox(BROKEN, GREEN, GREEN, RINGS)
+    sandbox = FakeSandbox(BROKEN, GREEN, GREEN, RINGS, LOUD)
     result = run_gate(msg("patch", commit=good[:7]), CHECK, repo, sandbox)
     assert (result.green, result.check, result.expected, result.found) == (True, CHECK, 41, 41)
     assert main_of(repo) == good
-    assert sandbox.calls == ["reproduce", "repair", "next_day", "lose_a_row"]
+    assert sandbox.calls == ["reproduce", "repair", "next_day", "lose_a_row", "lose_the_field"]
 
 
 @pytest.mark.parametrize(
@@ -80,8 +84,11 @@ def test_green_merges_this_exact_commit(repo: Path, good: str) -> None:
         ([BROKEN, GREEN, DayOutcome(counts=(FULL,), failed=frozenset({"stg_accounts"}))], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(stopped="load")], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(counts=(SHORT,))], "stays_fixed", (41, 10)),
-        ([BROKEN, GREEN, GREEN, DayOutcome(counts=RINGS.counts)], "check_still_works", (41, 40)),
+        ([BROKEN, GREEN, GREEN, GREEN], "check_still_works", (None, None)),
         ([BROKEN, GREEN, GREEN, BROKEN], "check_still_works", (41, 0)),
+        ([BROKEN, GREEN, GREEN, LOUD], "check_still_works", (None, None)),
+        ([BROKEN, GREEN, GREEN, DayOutcome(counts=(FULL,), failed=frozenset({CHECK, "stg_accounts"}))], "check_still_works", (None, None)),
+        ([BROKEN, GREEN, GREEN, RINGS, DayOutcome()], "check_still_works", (None, None)),
         ([BROKEN, GREEN, GREEN, DayOutcome(stopped="load")], "check_still_works", (None, None)),
     ],
 )
@@ -135,7 +142,7 @@ def test_main_that_moved_during_the_run_stays(repo: Path, good: str) -> None:
             self.moved_to = commit_all(repo)
             return super().next_day()
 
-    sandbox = Moving(BROKEN, GREEN, GREEN, RINGS)
+    sandbox = Moving(BROKEN, GREEN, GREEN, RINGS, DayOutcome(stopped="load"))
     result = run_gate(msg("patch", commit=good), CHECK, repo, sandbox)
     assert (result.green, result.check) == (False, "main_unchanged")
     assert main_of(repo) == sandbox.moved_to
