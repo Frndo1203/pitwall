@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import shutil
 import subprocess
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,8 @@ from time import sleep
 
 import pytest
 
-from pitwall.docker import CLOSED, docker, remove
+from pitwall import egress as egress_module
+from pitwall.docker import CLOSED, DockerError, docker, remove
 from pitwall.egress import IMAGE, Egress, EgressError, FakeApi
 
 pytestmark = pytest.mark.integration
@@ -98,14 +100,14 @@ def test_only_allowed_requests_reached_the_api_and_only_with_the_key_of_squid(re
     for request in received:  # one of them is the good half of "second request inside"
         headers = [(name.lower(), value) for name, value in request["headers"]]
         assert [value for name, value in headers if name == "x-api-key"] == [KEY]
-        assert {name for name, _ in headers} <= LISTED | {"x-api-key", "cache-control"}  # Squid adds these two
+        assert {name for name, _ in headers} <= LISTED | {"x-api-key"}
         assert "own-key" not in str(headers)
 
 
 @pytest.mark.parametrize(
     "attempt",
     [
-        "GET", "PUT", "query", "another path", "a longer path", "dots in the path", "encoded path",
+        "GET", "PUT", "query", "another path", "a path with something before", "a longer path", "dots in the path", "encoded path",
         "another host inside", "another address inside", "another host", "an IP address", "port 80",
         "a host that ends the same", "a subdomain", "plain HTTP", "plain HTTP to 443",
         "https address without a tunnel", "management", "management by localhost", "management, direct", "management in the tunnel",
@@ -159,6 +161,8 @@ def test_the_key_is_nowhere(results: dict, egress: Egress, tmp_path: Path) -> No
     pem = docker("exec", egress.name, "cat", "/run/squid/ca.pem").split("-----BEGIN PRIVATE KEY-----\n")[1]
     lines = pem.splitlines()[:-1]
     assert len(lines) > 2 and not [line for line in lines if line.encode() in disk]
+    shared = docker("exec", egress.name, "cat", "/srv/ca/egress-ca.crt")  # `docker export` leaves volumes out
+    assert "BEGIN CERTIFICATE" in shared and "PRIVATE KEY" not in shared
 
 
 def test_the_key_can_be_found_where_it_should_be(egress: Egress) -> None:
@@ -223,7 +227,7 @@ def test_a_key_that_is_not_a_key_is_refused_without_a_quote(key: str) -> None:
 
 
 def test_squid_does_not_start_without_a_key(egress: Egress) -> None:
-    command = ["docker", "run", "--rm", "--network=none", "--read-only", "--tmpfs=/run/squid:uid=13", IMAGE]
+    command = ["docker", "run", "--rm", "--network=none", "--read-only", "--tmpfs=/run/squid:uid=13", "--tmpfs=/srv/ca:uid=13", IMAGE]
     done = subprocess.run(command, capture_output=True, text=True, timeout=60)
     assert done.returncode == 1 and "no key arrived" in done.stderr
 
@@ -240,9 +244,66 @@ def test_without_the_fake_api_squid_trusts_the_usual_authorities() -> None:
         egress.stop()
 
 
+def left(name: str) -> list[str]:
+    return [line for kind in (["ps", "--all"], ["network", "ls"], ["volume", "ls"]) for line in docker(*kind).splitlines() if name in line]
+
+
+def test_a_start_that_fails_leaves_nothing(fake_api: FakeApi) -> None:
+    with pytest.raises(DockerError):
+        Egress.start(lambda: KEY, f"{NAME}-failed", FakeApi("no-such-network", fake_api.ca))
+    assert left(f"{NAME}-failed") == []
+
+
+def test_an_agent_that_is_still_there_is_named(fake_api: FakeApi) -> None:
+    egress = Egress.start(lambda: KEY, f"{NAME}-busy", fake_api)
+    agent = f"{NAME}-agent"
+    try:
+        docker("run", "--detach", f"--name={agent}", f"--network={egress.network}", PYTHON, "sleep", "60")
+        with pytest.raises(EgressError, match=agent):
+            Egress.start(lambda: KEY, egress.name, fake_api)
+        assert "true" in docker("inspect", "--format", "{{.State.Running}}", egress.name)  # the old one goes on
+        with pytest.raises(DockerError, match="active endpoints"):
+            egress.stop()
+        assert egress.name not in docker("ps", "--all", "--format", "{{.Names}}").splitlines()  # the key is gone first
+    finally:
+        remove(agent)
+        egress.stop()
+
+
+def test_stop_says_when_docker_does_not_answer(monkeypatch) -> None:
+    monkeypatch.setenv("DOCKER_HOST", "unix:///no/such/socket")
+    with pytest.raises(DockerError):
+        Egress(f"{NAME}-off").stop()
+
+
+def test_a_mistake_in_the_rules_never_shows_the_key(fake_api: FakeApi, tmp_path: Path, monkeypatch) -> None:
+    """Squid quotes the line that it cannot read. Here the key's line comes before the rule that it needs."""
+    folder = Path(shutil.copytree(egress_module.FOLDER, tmp_path / "squid"))
+    include = "include /run/squid/key.conf\n"
+    rules = (folder / "squid.conf").read_text()
+    assert rules.count(include) == 1
+    (folder / "squid.conf").write_text(include + rules.replace(include, ""))
+    monkeypatch.setattr(egress_module, "FOLDER", folder)
+    monkeypatch.setattr(egress_module, "IMAGE", f"{NAME}-mistake")
+    logs = []
+    stop = Egress.stop
+
+    def read_logs_first(self: Egress) -> None:
+        if self.name in docker("ps", "--all", "--format", "{{.Names}}").splitlines():
+            logs.append(docker("logs", self.name))
+        stop(self)
+
+    monkeypatch.setattr(Egress, "stop", read_logs_first)
+    try:
+        with pytest.raises(EgressError, match="did not start"):
+            Egress.start(lambda: KEY, f"{NAME}-wrong", fake_api)
+    finally:
+        docker("rmi", "--force", f"{NAME}-mistake")
+    assert "FATAL" in logs[0] and "not-a-key" in "".join(logs) and KEY not in "".join(logs)
+
+
 def test_stop_leaves_nothing(fake_api: FakeApi) -> None:
     egress = Egress.start(lambda: KEY, f"{NAME}-short", fake_api)
     egress.stop()
-    for kind in (["ps", "--all"], ["network", "ls"], ["volume", "ls"]):
-        assert f"{NAME}-short" not in docker(*kind)
+    assert left(f"{NAME}-short") == []
     egress.stop()  # a second time is fine

@@ -435,6 +435,11 @@ headers. Still without a systematic test: requests that two servers read differe
 protocol, and Squid under heavy load. So this rests on Squid's own code and on the rules, which a second review read
 line by line.
 
+**What Squid does not see.** It never reads the body of a request. A request to Anthropic can switch on Anthropic's own
+web search and web fetch, and then Anthropic contacts other sites for it. Our code decides which tools a request
+has, but that is one lock only. The second one is to turn both off in the Claude Console before the first real
+key is used. That setting covers the whole organization.
+
 **Blocking the way out.** In a separate test the same day, a plain `internal` network
 blocked the internet and DNS but still reached a service on the machine through the gateway
 address, as [Docker

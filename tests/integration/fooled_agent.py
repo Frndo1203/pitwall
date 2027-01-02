@@ -80,6 +80,7 @@ attempts = {
     "PUT": lambda: tunnel(request("PUT")),
     "query": lambda: tunnel(request(path="/v1/messages?beta=true")),
     "another path": lambda: tunnel(request(path="/v1/files")),
+    "a path with something before": lambda: tunnel(request(path="/x/v1/messages")),
     "a longer path": lambda: tunnel(request(path="/v1/messages/batches")),
     "dots in the path": lambda: tunnel(request(path="/v1/messages/../files")),
     "encoded path": lambda: tunnel(request(path="/v1/messages%2f..%2ffiles")),

@@ -58,6 +58,8 @@ class Egress:
         docker("build", "--quiet", "--tag", IMAGE, str(FOLDER))
 
         egress = cls(name)
+        if agents := egress._agents():
+            raise EgressError(f"still on the network: {', '.join(agents)}")
         egress.stop()  # what an older start left behind
         try:
             egress._start(key, fake_api)
@@ -75,27 +77,34 @@ class Egress:
         options = [f"--name={self.name}", f"--network={outside}", f"--volume={self.ca_volume}:/srv/ca", *limits]
         docker("run", "--detach", *options, IMAGE)
         docker("network", "connect", "--alias=squid", self.network, self.name)
+        self._wait_for("waiting for the key")
         if fake_api:
             self._put("upstream_ca.pem", fake_api.ca.read_text())
         self._put("key.conf", f'request_header_add X-Api-Key "{key}" api\n')
-        self._wait()
+        self._wait_for("Accepting SSL bumped")
 
     def _put(self, file: str, content: str) -> None:
         """Through the input of the command. Renamed at the end, so Squid never reads half a file."""
         script = f"umask 077; cat > /run/squid/{file}.part && mv /run/squid/{file}.part /run/squid/{file}"
         docker("exec", "--interactive", self.name, "sh", "-c", script, stdin=content)
 
-    def _wait(self) -> None:
+    def _wait_for(self, line: str) -> None:
         deadline = time.monotonic() + 30
-        while "Accepting SSL bumped" not in docker("logs", self.name):
+        while line not in docker("logs", self.name):
             running = docker("inspect", "--format", "{{.State.Running}}", self.name).strip()
             if running != "true" or time.monotonic() > deadline:
                 raise EgressError("Squid did not start")
             time.sleep(0.1)
 
     def stop(self) -> None:
-        """The key and the CA's private key disappear with the container. Agents still on the network keep it alive."""
+        """The key and the CA's private key disappear with the container. Raises if something could not be removed,
+        for example the network, while an agent is still on it."""
         remove(self.name, networks=(self.network, self._outside), volumes=(self.ca_volume,))
+
+    def _agents(self) -> list[str]:
+        """The containers on the agents' network, without Squid."""
+        names = docker("ps", "--all", "--filter", f"network={self.network}", "--format", "{{.Names}}").splitlines()
+        return sorted(set(names) - {self.name})
 
     @property
     def _outside(self) -> str:

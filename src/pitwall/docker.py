@@ -1,5 +1,6 @@
 """The `docker` command, for the code that runs on the Mac. No agent and no patched code ever gets it."""
 
+import re
 import subprocess
 
 # A network that leads nowhere. Without `isolated`, a container still reaches this computer through the gateway address.
@@ -21,8 +22,12 @@ def docker(*args: str, stdin: str | None = None) -> str:
 
 
 def remove(*containers: str, networks: tuple[str, ...] = (), volumes: tuple[str, ...] = ()) -> None:
-    """Removes what exists, and ignores what does not."""
-    for command in (["rm", "--force"], ["network", "rm"], ["volume", "rm"]):
-        names = {"rm": containers, "network": networks, "volume": volumes}[command[0]]
-        if names:
-            subprocess.run(["docker", *command, *names], capture_output=True)
+    """Removes what exists. Containers go first. Raises if something is still there, or if Docker does not answer."""
+    commands = [["rm", "--force", "--volumes", name] for name in containers]
+    commands += [["network", "rm", name] for name in networks] + [["volume", "rm", name] for name in volumes]
+    for command in commands:
+        try:
+            docker(*command)
+        except DockerError as error:
+            if not re.search("no such (container|volume)|network .* not found", str(error), re.IGNORECASE):
+                raise
