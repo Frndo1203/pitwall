@@ -323,7 +323,7 @@ author.
 ### Block 7B: Agent turns in their container
 
 **Files:** Create `docker/agent.Dockerfile`, `src/pitwall/keychain.py`, `tests/test_keychain.py`,
-`tests/integration/test_agent_container.py`. Modify `src/pitwall/egress.py`, `src/pitwall/cli.py`
+`tests/integration/test_agent_container.py`. Create `src/pitwall/agent_container.py`. Modify `src/pitwall/cli.py`
 (`egress start`, `egress stop`) and `pyproject.toml` (the Anthropic SDK, pinned).
 
 **Interfaces:**
@@ -333,13 +333,13 @@ author.
     Raises `KeyMissing`, without quoting any output of the command.
   - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> int`
 
-- [ ] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
+- [x] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
   argument or an environment variable. They use a separate Keychain entry with a fake key and delete it.
-- [ ] **Step 2:** Write failing integration tests: the official SDK in the container gets a reply from the fake
+- [x] **Step 2:** Write failing integration tests: the official SDK in the container gets a reply from the fake
   API, which received the key from Squid; the container has no key in its environment or files, no Docker
   socket, and no path that was not listed; labels and `pitwall_lab` are not in the image.
-- [ ] **Step 3:** Implement. The container gets `HTTPS_PROXY`, `egress-ca.crt` and a placeholder key.
-- [ ] **Step 4:** All tests pass with the fake key. Show the author the whole path, from the Keychain to the
+- [x] **Step 3:** Implement. The container gets `HTTPS_PROXY`, `egress-ca.crt` and a placeholder key.
+- [x] **Step 4:** All tests pass with the fake key. Show the author the whole path, from the Keychain to the
   fake API. Commit `feat: agent turns run without a key`.
 
 ### Block 8: Cost caps and the single agent

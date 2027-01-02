@@ -378,7 +378,7 @@ the diagnosis.
 ### Keys stay outside the agents
 
 Approved by the author on 2027-01-01. It is blocks 7A and 7B of Phase 1, before the first paid
-call. 7A, the networks and Squid, is built. Squid is free software (GPLv2) and runs locally in Docker.
+call. Both are built, and have only run with a fake key. Squid is free software (GPLv2) and runs locally in Docker.
 
 **Principle.** No process that runs an agent or patched code holds a key. Only Squid adds the
 Anthropic key to a request.
@@ -411,7 +411,7 @@ server on a closed network:
 
 | Attempt from the agent container | Result |
 |---|---|
-| SDK through Squid | works; the fake server received only the key Squid added |
+| SDK through Squid | works; the fake server received only the key Squid added (`test_agent_container.py`) |
 | The agent sends its own keys | removed |
 | SDK without Squid, or without the CA | fails |
 | Another path, another method, a query string | 403 |

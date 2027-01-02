@@ -8,6 +8,9 @@ from pathlib import Path
 
 import yaml
 
+from pitwall.docker import DockerError
+from pitwall.egress import Egress, EgressError
+from pitwall.keychain import KeyMissing, read_key
 from pitwall.messages import Message, Opened, parse
 from pitwall.terminal import clean, render, render_state
 from pitwall.thread import Thread
@@ -25,14 +28,18 @@ def main(argv: list[str] | None = None) -> int:
     play_parser.add_argument("--delay", type=float, default=1.0, help="seconds between messages")
     thread_parser = commands.add_parser("thread", help="print a saved thread")
     thread_parser.add_argument("incident_id")
+    egress_parser = commands.add_parser("egress", help="the agents' only way out, which holds the API key")
+    egress_parser.add_argument("action", choices=["start", "stop"])
     args = parser.parse_args(argv)
 
     try:
         if args.command == "play":
             play(args.script, args.delay)
+        elif args.command == "egress":
+            switch_egress(args.action)
         else:
             show(args.incident_id)
-    except (ValueError, OSError, yaml.YAMLError) as error:
+    except (ValueError, OSError, yaml.YAMLError, KeyMissing, EgressError, DockerError) as error:
         print(f"pitwall: {clean(str(error))}", file=sys.stderr)
         return 1
     return 0
@@ -59,6 +66,15 @@ def show(incident_id: str) -> None:
     for message in Thread.open(THREADS / f"{incident_id}.jsonl").messages:
         state = advance(state, message)
         _print(message, state)
+
+
+def switch_egress(action: str) -> None:
+    if action == "start":
+        Egress.start(read_key)
+        print("Squid is running, and holds the key in memory. `pitwall egress stop` removes both.")
+    else:
+        Egress().stop()
+        print("Squid is gone, and the key with it.")
 
 
 def _print(message: Message, state: State) -> None:
