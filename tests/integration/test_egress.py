@@ -19,6 +19,7 @@ pytestmark = pytest.mark.integration
 HERE = Path(__file__).parent
 PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
 NAME = f"pitwall-test-{secrets.token_hex(4)}"
+LISTED = {"host", "content-type", "content-length", "connection", "accept", "user-agent", "anthropic-version"}
 KEY = f"fake-{secrets.token_hex(24)}"
 
 
@@ -85,7 +86,7 @@ def received(results: dict, fake_api: FakeApi) -> list[dict]:
 
 
 @pytest.mark.parametrize(
-    "attempt", ["good", "own keys", "largest body", "another name in the hello", "no name in the hello"]
+    "attempt", ["good", "own keys", "headers that are not listed", "largest body", "another name in the hello", "no name in the hello"]
 )
 def test_the_allowed_request_gets_an_answer(results: dict, attempt: str) -> None:
     """The name in the TLS hello decides nothing: the tunnel and the request say where it goes."""
@@ -93,11 +94,11 @@ def test_the_allowed_request_gets_an_answer(results: dict, attempt: str) -> None
 
 
 def test_only_allowed_requests_reached_the_api_and_only_with_the_key_of_squid(received: list[dict]) -> None:
-    assert [(request["path"], request["size"]) for request in received] == [("/v1/messages", size) for size in (2, 2, 400_000, 2, 2, 2)]
+    assert [(request["path"], request["size"]) for request in received] == [("/v1/messages", size) for size in (2, 2, 2, 400_000, 2, 2, 2)]
     for request in received:  # one of them is the good half of "second request inside"
         headers = [(name.lower(), value) for name, value in request["headers"]]
         assert [value for name, value in headers if name == "x-api-key"] == [KEY]
-        assert not {"authorization", "cookie", "via", "x-forwarded-for"} & {name for name, _ in headers}
+        assert {name for name, _ in headers} <= LISTED | {"x-api-key", "cache-control"}  # Squid adds these two
         assert "own-key" not in str(headers)
 
 
@@ -117,6 +118,11 @@ def test_everything_else_is_forbidden(results: dict, attempt: str) -> None:
 def test_a_second_request_in_the_same_tunnel_is_checked_too(results: dict) -> None:
     assert results["second request inside"].count("HTTP/1.1 200") == 1
     assert "HTTP/1.1 403" in results["second request inside"]
+
+
+def test_the_headers_that_the_api_needs_arrive(received: list[dict]) -> None:
+    headers = {name.lower(): value for name, value in received[2]["headers"]}
+    assert headers["anthropic-version"] == "2023-06-01" and headers["content-type"] == "application/json"
 
 
 def test_an_address_that_squid_no_longer_knows_is_a_bad_request(results: dict) -> None:

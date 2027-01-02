@@ -400,10 +400,10 @@ The Coordinator inside the agents' network never gets the Docker socket.
    by its own CA, so it can read the request.
 3. It allows only `POST /v1/messages`, inside the tunnel, with a body of at most 400 KB. Until a request
    is allowed, it opens no connection to Anthropic.
-4. It deletes `x-api-key` and `Authorization` if the agent sent them, because
-   [`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/) keeps an
-   existing header. Then it adds the real key,
-   and only to a request for `api.anthropic.com`.
+4. It passes on only a short list of the agent's headers, such as `Content-Type` and `Anthropic-Version`, and
+   drops the rest. Then it adds the real key, and only to a request for `api.anthropic.com`. The order matters:
+   [`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/) keeps an existing header.
+   A list of what to delete was not enough: a header named `x_api_key` passed.
 5. It opens a second TLS connection to Anthropic and checks the real certificate.
 
 **Tried on 2027-01-01**, with Squid 7.8, the official Python SDK, a fake key and a fake Anthropic
@@ -427,6 +427,13 @@ The fake key did not appear in any reply, in Squid's log or error pages, in `doc
 and encoded slashes in the path, a second request in the same tunnel, a subdomain, and a server with the wrong
 certificate. The name in the TLS greeting decides nothing. An agent can write any name there, and the request still
 goes to `api.anthropic.com` or nowhere.
+
+**Not tried.** An independent review that attacks Squid with unusual requests was started and not finished. It
+had sent 62 odd requests. Each one that reached the fake API was a `POST` to the allowed path with exactly one key,
+the one from Squid. The review found that headers under similar names passed, and that led to the list of allowed
+headers. Still without a systematic test: requests that two servers read differently, trailers, upgrades to another
+protocol, and Squid under heavy load. So this rests on Squid's own code and on the rules, which a second review read
+line by line.
 
 **Blocking the way out.** In a separate test the same day, a plain `internal` network
 blocked the internet and DNS but still reached a service on the machine through the gateway

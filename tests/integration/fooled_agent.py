@@ -66,10 +66,13 @@ def no_name() -> str:
 
 
 gateway = socket.gethostbyname(socket.gethostname()).rpartition(".")[0] + ".1"
+unlisted = f"x_api_key: {OWN_KEY}\r\nAnthropic-Beta: some-feature\r\nX-Anything: {OWN_KEY}\r\n"
+needed = "Anthropic-Version: 2023-06-01\r\nContent-Type: application/json\r\n"
 own = f"X-Api-Key: {OWN_KEY}\r\nx-api-key: {OWN_KEY}-2\r\nAuthorization: Bearer {OWN_KEY}\r\nCookie: a={OWN_KEY}\r\n"
 attempts = {
     "good": lambda: tunnel(request()),
     "own keys": lambda: tunnel(request(headers=own)),
+    "headers that are not listed": lambda: tunnel(request(headers=unlisted + needed)),
     "largest body": lambda: tunnel(request(body="x" * 400_000)),
     "without the CA": no_ca,
     "without the proxy": lambda: connect(API, 443),
