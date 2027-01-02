@@ -43,7 +43,7 @@ def prepare(spec: FaultSpec, work_dir: Path) -> date:
 
 
 def run_clean_days(work_dir: Path, seed: int) -> None:
-    create_lab(work_dir, seed, CLEAN_DAYS + 2, START)  # the gate also runs the day after the failure
+    create_lab(work_dir, seed, CLEAN_DAYS + 3, START)  # the gate also runs the two days after the failure
     start_history(work_dir / "acme")
     for offset in range(CLEAN_DAYS):
         ds = START + timedelta(days=offset)

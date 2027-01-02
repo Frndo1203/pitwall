@@ -1,4 +1,4 @@
-"""Decides if a patch may enter `main`: five checks in order, and the first failure stops them.
+"""Decides if a patch may enter `main`: six checks in order, and the first failure stops them.
 
 The gate trusts no result that the patch could write. Where the numbers come from is the sandbox's
 job, and the sandbox is a protocol here because only the lab can build an incident again.
@@ -38,7 +38,7 @@ class SandboxError(RuntimeError):
 
 
 class Sandbox(Protocol):
-    """The same incident, built again. The three steps run in this order, each on what the last one left."""
+    """The same incident, built again. The steps run in this order, each on what the last one left."""
 
     def reproduce(self, base: str) -> DayOutcome:
         """Starts over, and runs the day of the failure with the code of `base`."""
@@ -48,6 +48,20 @@ class Sandbox(Protocol):
 
     def next_day(self) -> DayOutcome:
         """Runs the day after with the same code. The source still sends what broke the first day."""
+
+    def lose_a_row(self) -> DayOutcome:
+        """Runs one more day, in which the source sends one row that no contract should accept.
+
+        `failed` is what the patched build itself noticed. The counts expect every row but that one, and that one
+        in the queue of refused rows.
+        """
+
+    def lose_the_field(self) -> DayOutcome:
+        """Runs the same day in another way, as if the broken row had never come: no row has a usable value
+        in the field that the incident is about.
+
+        Only `failed` and `stopped` mean something here.
+        """
 
 
 def run_gate(patch: Patch, check: str, repo: Path, sandbox: Sandbox) -> GateResult:
@@ -80,6 +94,17 @@ def run_gate(patch: Patch, check: str, repo: Path, sandbox: Sandbox) -> GateResu
         return _red("stays_fixed", f"failed on the next day: {later.stopped or _names(later)}", later)
     if wrong := _wrong_count(later):
         return _red("stays_fixed", f"on the next day, {wrong.name} does not match the source", later)
+
+    # So far every number was right. A patch could still have made the pipeline silent about the next bad row.
+    broken = sandbox.lose_a_row()
+    if broken.stopped or broken.failed != {check}:
+        found = broken.stopped or _names(broken) or "nothing"
+        return _red("check_still_works", f"with one broken row, only `{check}` should fail, but {found} did", broken)
+    if wrong := _wrong_count(broken):
+        return _red("check_still_works", f"with one broken row in the source, {wrong.name} is wrong", broken)
+    useless = sandbox.lose_the_field()
+    if not (useless.stopped or useless.failed):
+        return _red("check_still_works", "a day without one usable value in the changed field is green", useless)
 
     if not merge(repo, base, commit):
         return _red("main_unchanged", "`main` moved while the gate ran")

@@ -164,3 +164,17 @@ def test_served_counts_survive_a_restart(billing, sources) -> None:
     rows(again, "/crm/accounts", **DAY)
     counts = json.loads((sources / "served_counts.json").read_text())
     assert counts.keys() == {"billing/invoices", "crm/accounts"}
+
+
+def test_a_fixed_value_replaces_every_other_from_its_day_on(billing, sources, change_field) -> None:
+    change_field("invoices", "amount", "string", "2026-01-02")
+    path = sources / "config" / "source_behavior.json"
+    changes = json.loads(path.read_text())["field_types"]
+    changes.append(changes[0] | {"value": "n/a", "effective_from": "2026-01-03"})
+    path.write_text(json.dumps({"field_types": changes}))
+
+    def amounts(day: int) -> set:
+        params = {"updated_since": f"2026-01-0{day}T00:00:00Z", "updated_until": f"2026-01-0{day + 1}T00:00:00Z", "limit": 100}
+        return {row["amount"] for row in billing.get("/billing/invoices", params=params).json()["data"]}
+
+    assert all(amount.isdigit() for amount in amounts(2)) and amounts(3) == {"n/a"}

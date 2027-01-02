@@ -21,8 +21,10 @@ jobs:
           - tests/test_secret_hooks.py
           - tests/acme/test_pipeline.py
           - tests/test_bundle.py
-          - tests/integration -k "good_patch or never or nothing"
-          - tests/integration -k "not (good_patch or never or nothing)"
+          - tests/integration -k "good_patch"
+          - tests/integration -k "not good_patch and (load or extract or macro)"
+          - tests/integration -k "not good_patch and not (load or extract or macro) and (fix or that or hidden)"
+          - tests/integration -k "not good_patch and not (load or extract or macro) and not (fix or that or hidden)"
           - tests --ignore tests/integration --ignore tests/test_secret_hooks.py --ignore tests/acme/test_pipeline.py --ignore tests/test_bundle.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

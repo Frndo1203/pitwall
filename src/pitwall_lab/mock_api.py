@@ -4,7 +4,8 @@ Files it reads in `data_dir`:
 - `sources/<source>/<entity>/<day>.jsonl`, from the generator, once, when the app is created
 - `config/tokens.json`: {source: token}
 - `config/source_behavior.json`, optional: fields that the vendor sends in another type from one
-  day on, as {"field_types": [{"source", "entity", "field", "type", "effective_from"}]}
+  day on, as {"field_types": [{"source", "entity", "field", "type", "effective_from"}]}. With "value" instead of
+  "type", every row gets that value.
 
 It writes `served_counts.json`: how many different rows of each day it has served. Only the gate
 reads it, to check the count that Acme's ingestion keeps.
@@ -114,7 +115,7 @@ def _as_sent(row: Row, changes: list[dict[str, str]]) -> Row:
     for change in changes:
         if _day(row) >= change["effective_from"]:
             field = change["field"]
-            sent[field] = _convert(field, row[field], change["type"])
+            sent[field] = change["value"] if "value" in change else _convert(field, row[field], change["type"])
     return sent
 
 
