@@ -31,6 +31,7 @@ from uuid import uuid4
 import duckdb
 import httpx2
 
+from pitwall.docker import CLOSED
 from pitwall.gate import Count, DayOutcome, SandboxError
 from pitwall.git import git
 from pitwall.messages import FullRefresh, RebuildDay, RepairAction, ReplayDlq
@@ -305,9 +306,7 @@ class LabSandbox:
     def _source_api(self) -> Iterator[str]:
         """The mock API, alone on a network that leads nowhere else."""
         name = f"pitwall-sandbox-{uuid4().hex[:12]}"
-        # Without `isolated`, a container still reaches the services of this computer through the gateway address.
-        options = ["--internal", "--ipv6=false", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated"]
-        _docker("network", "create", *options, name)
+        _docker("network", "create", *CLOSED, name)
         try:
             data = self.run_dir / "source_systems"
             mounts = {data: "/srv/data:rw", data / "sources": "/srv/data/sources:ro", data / "config": "/srv/data/config:ro"}

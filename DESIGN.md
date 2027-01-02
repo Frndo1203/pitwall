@@ -377,8 +377,8 @@ the diagnosis.
 
 ### Keys stay outside the agents
 
-Approved by the author on 2027-01-01. Nothing of it is built yet: it is blocks 7A and 7B of
-Phase 1, before the first paid call. Squid is free software (GPLv2) and runs locally in Docker.
+Approved by the author on 2027-01-01. It is blocks 7A and 7B of Phase 1, before the first paid
+call. 7A, the networks and Squid, is built. Squid is free software (GPLv2) and runs locally in Docker.
 
 **Principle.** No process that runs an agent or patched code holds a key. Only Squid adds the
 Anthropic key to a request.
@@ -398,10 +398,12 @@ The Coordinator inside the agents' network never gets the Docker socket.
    `egress-ca.crt`.
 2. Squid accepts a tunnel only to `api.anthropic.com:443`. It answers with a certificate signed
    by its own CA, so it can read the request.
-3. It allows only `POST /v1/messages`, over HTTPS, with a body of at most 400 KB.
+3. It allows only `POST /v1/messages`, inside the tunnel, with a body of at most 400 KB. Until a request
+   is allowed, it opens no connection to Anthropic.
 4. It deletes `x-api-key` and `Authorization` if the agent sent them, because
    [`request_header_add`](https://www.squid-cache.org/Doc/config/request_header_add/) keeps an
-   existing header. Then it adds the real key.
+   existing header. Then it adds the real key,
+   and only to a request for `api.anthropic.com`.
 5. It opens a second TLS connection to Anthropic and checks the real certificate.
 
 **Tried on 2027-01-01**, with Squid 7.8, the official Python SDK, a fake key and a fake Anthropic
@@ -421,7 +423,10 @@ server on a closed network:
 | The sandbox tries to reach Squid | no route |
 
 The fake key did not appear in any reply, in Squid's log or error pages, in `docker inspect`, or in
-`docker export`. This attack list becomes a permanent integration test.
+`docker export`. This attack list is now `tests/integration/test_egress.py`, with more rows: a longer path, dots
+and encoded slashes in the path, a second request in the same tunnel, a subdomain, and a server with the wrong
+certificate. The name in the TLS greeting decides nothing. An agent can write any name there, and the request still
+goes to `api.anthropic.com` or nowhere.
 
 **Blocking the way out.** In a separate test the same day, a plain `internal` network
 blocked the internet and DNS but still reached a service on the machine through the gateway
@@ -432,8 +437,9 @@ off, and block 7A tests that it is off. Blocking IPv6 was not proven, because th
 no IPv6 route.
 
 **Which Squid.** `ssl_bump`, the interception feature, needs the Debian package `squid-openssl`.
-Version 7.8 is the current stable release. Debian 13 still ships 6.13, so the image uses Debian
-testing with `squid-openssl` 7.8 and a fixed digest. Two reasons not to go lower:
+Version 7.8 is the current stable release (checked again on 2027-01-01, with no open advisory). Debian 13
+still ships 6.13, so the image uses Debian testing with `squid-openssl` 7.8, a fixed digest, and the packages of
+one fixed date. Two reasons not to go lower:
 [CVE-2025-62168](https://github.com/squid-cache/squid/security/advisories), fixed in 7.2, leaked
 credentials through error pages, and the newest advisory was fixed in 7.7. The advisories are
 checked again at the start of block 7A and at the end of each phase. Squid's documentation lists

@@ -222,6 +222,18 @@ def test_squid_does_not_start_without_a_key(egress: Egress) -> None:
     assert done.returncode == 1 and "no key arrived" in done.stderr
 
 
+def test_without_the_fake_api_squid_trusts_the_usual_authorities() -> None:
+    """The real setup, started and stopped. No request is sent, so nothing reaches Anthropic."""
+    egress = Egress.start(lambda: KEY, f"{NAME}-real")
+    try:
+        docker("exec", egress.name, "cmp", "/run/squid/upstream_ca.pem", "/etc/ssl/certs/ca-certificates.crt")
+        (found,) = json.loads(docker("inspect", egress.name))
+        assert set(found["NetworkSettings"]["Networks"]) == {egress.network, f"{egress.name}-outside"}
+        assert not found["HostConfig"]["PortBindings"]
+    finally:
+        egress.stop()
+
+
 def test_stop_leaves_nothing(fake_api: FakeApi) -> None:
     egress = Egress.start(lambda: KEY, f"{NAME}-short", fake_api)
     egress.stop()
