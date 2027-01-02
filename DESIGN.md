@@ -616,6 +616,21 @@ Secondary numbers:
 - patches that passed the gate but failed the hidden check
 - objections that turned a wrong answer right, and objections that did the opposite
 
+**Is the small model enough? Decided before the results**, on 2027-01-02. In blocks 9 to 11 each new agent runs 5 times
+on each of the 3 training incidents.
+
+- *Right* means L1 and L2. From block 10 on, when the agents also repair, it means L3.
+- *Confidently wrong* means closed as solved with a wrong cause. In block 9 nothing is closed, so it means a diagnosis
+  with a wrong category or layer. Calling a human is not right, but it is not confidently wrong either.
+- The sign that Haiku is not enough: fewer than 13 of 15 right, or a single answer that is confidently wrong.
+- Then Sonnet 5.6 runs on the same incidents with the same prompt, and the author sees both results and decides. If the
+  model changes, it changes for every arm.
+- A run that fails because of us (network, Docker, our code) is repeated and reported, and does not count.
+
+The limit is a judgement, not a proof. An agent that is right 80% of the time still gets 13 of 15 in 4 of 10 tries, and
+one that is right 95% of the time misses it in 1 of 25. And the three incidents are one fault. So 15 of 15 only says that
+there is no reason yet to pay more.
+
 **The prompt can favor a fault.** The first prompt of the single agent explains the dead-letter queue, says that new
 code does not repair old data, and warns against inventing a value. All of it is true for the whole pipeline, but it fits
 `schema_mismatch_dlq` best. So a success on that fault may come from the prompt. Phase 3 checks, with the other faults,

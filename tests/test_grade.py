@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from pitwall_lab.label import load_catalog, make_label
-from pitwall_lab.scoring import grade
+from pitwall_lab.scoring import confidently_wrong, grade
 from thread_helpers import msg
 
 TEMPLATE = load_catalog(Path(__file__).parents[1] / "faults/catalog.yaml")[0]
@@ -29,6 +29,15 @@ QUOTE = {"file": "airflow/logs/extract_billing_invoices.log", "quote": "dlq=36"}
 def test_the_ladder(changes: dict, green: bool, tables: bool, expected: str) -> None:
     marks = grade(LABEL, msg("diagnosis", **{"evidence": [QUOTE]} | changes), msg("gate_result", green=green), tables)
     assert " ".join(name for name, yes in marks.items() if yes) == expected
+
+
+def test_what_counts_as_confidently_wrong() -> None:
+    def wrong(**changes) -> bool:
+        return confidently_wrong(LABEL, msg("diagnosis", **changes))
+
+    assert wrong(category="source_error.rate_limited") and wrong(origin_layer="transformation")
+    assert not wrong() and not wrong(resolution_types=["code_fix"]) and not wrong(evidence=[{"file": "x", "quote": "y"}])
+    assert not confidently_wrong(LABEL, None)
 
 
 def test_no_answer_and_no_gate() -> None:
