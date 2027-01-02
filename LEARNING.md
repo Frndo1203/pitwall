@@ -32,7 +32,8 @@ prompt, tools, limits and evidence. The bundle hash is the same in both.
 | Tool calls | 21 | 21 |
 
 What this says: the whole path works with a real model, and the cost is far under the cap. Our ledger and a second
-calculation from the usage of each call agree to the last digit. The comparison with the Console is still missing.
+calculation from the usage of each call agree to the last digit. The Console agrees too: US$ 99.90 left of a
+credit of US$ 100.
 
 What it does not say:
 
