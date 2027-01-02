@@ -362,25 +362,28 @@ Found in the review of Block 7B, for this block:
 - The budget ledger stays on the Mac. In a folder that the container can write, an agent could raise its own cap.
 - `run_in_container` has no way yet to pass the model and the provider.
 
-**Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
-`tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`
+**Files:** Create `src/pitwall/{llm,budget,solo}.py`, `src/pitwall/agents/{__init__,loop,single,turn}.py`,
+`src/pitwall/agents/prompts/single.md`, `tests/test_{budget,loop,single}.py`, `tests/integration/test_solo.py`,
+`tests/recordings/`
 
 **Interfaces:**
 - Produces:
   - `Budget(ledger: Path, per_incident=Decimal("0.50"), per_month=Decimal("100"))` with
-    `reserve(incident_id, worst_case) -> Reservation` and `settle(reservation, actual)`. Raises
-    `BudgetExceeded` before the call.
-  - `LLM` protocol: `complete(system, messages, tools, max_tokens) -> Reply`. Implementations:
-    `ProviderLLM`, chosen by `PITWALL_LLM_PROVIDER` and `PITWALL_LLM_MODEL`, and `RecordedLLM`.
-  - `run_turn(llm, tools, prompt, budget) -> Message`, the hand-written tool loop
+    `reserve(incident_id, worst) -> Reservation` and `settle(reservation, actual)`. Raises `BudgetExceeded` before
+    the turn. The ledger stays on the Mac. A turn gets a `Purse` with an amount that is already reserved, and reserves
+    each call against it.
+  - `LLM` protocol: `complete(system, messages, tools, max_tokens) -> Reply`. Implementations: `AnthropicLLM`, chosen
+    by provider and model in the task of the turn, and `RecordedLLM`.
+  - `run_turn(llm, system, prompt, tools, finish, purse) -> TurnResult`, the hand-written tool loop
+  - `solve_alone(...) -> Solved`, the Mac's side: one turn in its container, then a diagnosis and a patch
 
-- [ ] **Step 1:** Write failing tests: a call that could pass either cap is not sent; the ledger survives a
+- [x] **Step 1:** Write failing tests: a call that could pass either cap is not sent; the ledger survives a
   restart; an unsettled reservation counts as spent; a call without a known price is refused; a
   malformed reply is returned to the model once, then ends as `escalated`; the 41st tool call is refused; the
   key never appears in an error, a log or a recording; no request has a tool that runs on Anthropic's servers
   (web search, web fetch, code execution, MCP connector) unless the settings of the run name it, and the default is
   none.
-- [ ] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
+- [x] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
 - [ ] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
 - [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
 

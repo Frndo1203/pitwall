@@ -23,7 +23,7 @@ def folders(tmp_path: Path) -> tuple[Path, Path]:
     """Evidence that the agent may read, next to a label that it may not, and a folder for its answer."""
     (tmp_path / "evidence").mkdir()
     (tmp_path / "evidence" / "log.txt").write_text("36 rows refused")
-    (tmp_path / "label.json").write_text("the answer")
+    (tmp_path / "label.json").write_text("what really happened")
     (tmp_path / "out").mkdir()
     return tmp_path / "evidence", tmp_path / "out"
 
@@ -48,7 +48,7 @@ def test_a_turn_with_the_official_sdk(egress: Egress, fake_api: FakeApi, folders
     assert KEY not in turn.output
     assert found["env"]["ANTHROPIC_API_KEY"] == PLACEHOLDER
     assert found["srv"] == ["ca", "evidence", "out", "sdk_turn.py"]
-    assert "36 rows refused" in found["text"] and "the answer" not in found["text"]
+    assert "36 rows refused" in found["text"] and "what really happened" not in found["text"]
     assert found["sockets"] == [] and found["lab"] == []
     assert not [name for name in found["names"] if "label" in name or name.startswith("/build")]
     assert found["modules"] == {"pitwall": True, "pitwall_lab": False, "duckdb": False, "fastapi": False}
@@ -61,7 +61,7 @@ def test_a_turn_with_the_official_sdk(egress: Egress, fake_api: FakeApi, folders
 def test_the_image_has_no_file_of_the_computer_that_it_did_not_ask_for() -> None:
     agent_container.build_image()
     found = docker("run", "--rm", "--network=none", agent_container.IMAGE, "find", "/opt/pitwall", "-type", "f").split()
-    assert "/opt/pitwall/pitwall/turns.py" in found and {Path(file).suffix for file in found} == {".py"}
+    assert "/opt/pitwall/pitwall/turns.py" in found and {Path(file).suffix for file in found} == {".py", ".md"}
     assert "missing" in docker("run", "--rm", "--network=none", agent_container.IMAGE, "sh", "-c", "command -v uv || echo missing")
 
 
