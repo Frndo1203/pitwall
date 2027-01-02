@@ -19,7 +19,7 @@ import subprocess
 import tarfile
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -63,11 +63,12 @@ catalog = "from system.main.duckdb_{}() where database_name = 'warehouse' and {}
 if con.execute("select * " + catalog.format("functions", "not internal")).fetchone():
     sys.exit("the warehouse has a function")
 # A view or a computed column can show other values to another reader. What the gate compares has to be stored.
-stored = "not contains(lower(sql), 'generated always')"
-found = con.execute("select schema_name, table_name " + catalog.format("tables", stored)).fetchall()
+if con.execute("select * " + catalog.format("tables", "contains(lower(sql), 'generated always')")).fetchone():
+    sys.exit("the warehouse has a computed column")
+found = con.execute("select schema_name, table_name " + catalog.format("tables", "true")).fetchall()
 for name in tables:
     if (name.startswith("raw.") or name == "analytics.fct_invoices") and tuple(name.split(".")) not in found:
-        sys.exit(f"{name} is not a plain table")
+        sys.exit(f"{name} is not a table")
 plain = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
 result, types = {}, {}
 for name in tables:
@@ -131,12 +132,16 @@ class LabSandbox:
         path = systems / f"sources/billing/invoices/{ds}.jsonl"
         first, *others = path.read_text(encoding="utf-8").splitlines()
         path.write_text("\n".join([json.dumps(json.loads(first) | {field: {"broken": True}}), *others]) + "\n", encoding="utf-8")
-        return self._outcome(ds, lambda: self._ingest(ds, ENTITIES))
+        # Only the patched build counts here. In production nobody runs the checks of `main` next to it.
+        return self._outcome(ds, lambda: self._ingest(ds, ENTITIES), checks_of_main=False)
 
-    def _outcome(self, ds: date, work) -> DayOutcome:
+    def _outcome(self, ds: date, work: Callable[[], object], checks_of_main: bool = True) -> DayOutcome:
         try:
             work()
             failed = self._build()
+            self._copy_rows()
+            if checks_of_main:
+                failed |= self._check_copy()
             counts = compare(self._tables, self.run_dir / "source_systems", ds)
             return DayOutcome(counts=counts, failed=frozenset(failed))
         except _Stopped as stopped:
@@ -194,7 +199,7 @@ class LabSandbox:
         self._acme("load", ["acme_ingestion.load", *args], landing="ro", warehouse="rw")
 
     def _build(self) -> set[str]:
-        """Builds with the patched project, as production will. Then asks the checks of `main`."""
+        """Builds with the patched project, as production will."""
         code, results = self._dbt("dbt_build", self._code, "build", self._warehouse)
         known = {path.stem for path in (self._main / "dbt").rglob("*.sql")}
         try:
@@ -202,12 +207,14 @@ class LabSandbox:
         except Exception:  # the patch can write anything here
             raise _Stopped("dbt_build") from None
         # A name that `main` does not have was chosen by the patch, so the result does not repeat it.
-        failed = {name if name in known else "dbt_build" for name in failed} or ({"dbt_build"} if code else set())
-        self._copy_rows()
+        return {name if name in known else "dbt_build" for name in failed} or ({"dbt_build"} if code else set())
+
+    def _check_copy(self) -> set[str]:
+        """The checks of `main`, on the copied rows."""
         code, results = self._dbt("dbt_checks_of_main", self._main, "test", self._copy)
         if code not in (0, 1):  # 1 is a failed check. Nothing of the patch runs here.
             raise SandboxError(f"the checks of `main` ended with {code}")
-        return failed | failed_nodes(results, self._main / "dbt", folders=("tests",))
+        return failed_nodes(results, self._main / "dbt", folders=("tests",))
 
     def _copy_rows(self) -> None:
         """A new database with the rows only, in the folder `_copy`. The same rows go to `_tables`."""

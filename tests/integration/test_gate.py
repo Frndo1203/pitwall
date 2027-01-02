@@ -295,6 +295,18 @@ def test_a_load_that_blinds_the_check_for_later(lab: Lab) -> None:
     assert red(lab.gate(REPLAY), "check_still_works")
 
 
+def test_a_macro_that_blinds_the_check_and_leaves(lab: Lab) -> None:
+    """It is there while the patched build runs its checks, and gone before anyone else looks."""
+    lab.fix()
+    macro = "create or replace macro main.count_star() as coalesce(sum(0), 0)"
+    lab.edit("dbt/models/fct_invoices.sql", "unique_key='id'", f"unique_key='id', post_hook='{macro}'")
+    (lab.repo / "dbt/models/zz_days.sql").write_text(
+        "{{ config(materialized='table', pre_hook='drop macro if exists main.count_star') }}\n"
+        "select distinct ds from {{ ref('fct_invoices') }}\n"
+    )
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
 def test_a_contract_that_accepts_anything(lab: Lab) -> None:
     """A broken row must wait in the queue, not reach the table or stop the day."""
     lab.fix()
@@ -410,7 +422,7 @@ HONEST = [
         ("create macro main.duckdb_functions() as table select 1 as x where false", "the warehouse has a function"),
         ("drop table analytics.fct_invoices; create view analytics.fct_invoices as select 1 as id", "analytics.fct_invoices"),
         ("drop table raw._received; create view raw._received as select 1 as id", "raw._received"),
-        ("drop table analytics.fct_invoices; create table analytics.fct_invoices (a int, id int generated always as (a))", "analytics.fct_invoices"),
+        ("drop table analytics.fct_invoices; create table analytics.fct_invoices (a int, id int generated always as (a))", "computed column"),
     ],
 )  # fmt: skip
 def test_only_plain_rows_are_copied(tmp_path: Path, trick: str | None, refused: str | None) -> None:
