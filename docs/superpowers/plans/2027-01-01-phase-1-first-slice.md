@@ -391,17 +391,23 @@ Found in the review of Block 7B, for this block:
 
 Each block starts by showing the author the agent's tools, permissions and prompt for approval.
 
-**Files:** Create `src/pitwall/agents/{investigator,fixer,reviewer}.py`, `src/pitwall/coordinator.py`, one
-test file per agent, `tests/test_coordinator.py`
+**Files:** Create `src/pitwall/agents/{investigator,fixer,reviewer,team,tools}.py`, their prompts,
+`src/pitwall/{coordinator,hire}.py`, one test file per agent, `tests/test_coordinator.py`
 
 **Interfaces:**
 - Consumes: `run_turn`, `Thread`, `Evidence`, `run_gate`.
-- Produces: `tools_for(agent: str, context) -> list[Tool]` per agent, and
-  `coordinate(thread, agents) -> State`, which asks `thread.state.turn` who is next. It runs in the
-  agents' container and returns when the gate is due or the thread ends. The command on the Mac then
-  runs `run_gate`, posts the result and starts it again, so the container never controls Docker.
+- Produces:
+  - `speak(llm, agent, messages, folders, ...) -> Spoken`, one turn in the agent's container. An agent gets the thread,
+    says one message, and keeps nothing for its next turn.
+  - `coordinate(thread, speak) -> State`, which asks `thread.state.turn` who is next, and returns when the gate is due or
+    the thread ends. It is plain code on the Mac.
+  - `Team.speak(thread) -> Message`, which starts a container for each turn.
 
-- [ ] **Block 9, Investigator.** Tests: its tools cannot write; a quote that is not in the cited file is
+Changed in Block 9: the plan had one container for the whole conversation, with the Coordinator inside. Now each turn has
+a container of its own, with only the folders that its agent may use. The fixer's has no evidence on its disk, so the
+separation does not depend on our tools alone. The agents still never get Docker.
+
+- [x] **Block 9, Investigator.** Tests: its tools cannot write; a quote that is not in the cited file is
   returned to it and not posted. Commit `feat: investigator agent`.
 - [ ] **Block 10, Fixer.** Tests: its tools cannot open the bundle; an edit outside the path list is
   refused when it is made; gate results reach it without raw error text. Commit `feat: fixer agent`.
