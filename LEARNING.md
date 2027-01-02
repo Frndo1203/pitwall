@@ -16,3 +16,31 @@ Splitting by template matters here because two seeds of the same template are al
 First hypothesis: rules and single-call prompts will hold on variation and drop on composition. Example rule, "if `not_null` fails and the source schema changed in the last 24h, it's schema drift". It still works when the renamed column is a different one, because it keys on the type of evidence. It misses rename, then rows going to the DLQ, then the billing vs CRM reconciliation test failing, because no `not_null` ever fires. The rule encoded one symptom path, not the cause.
 
 An agent that actually investigates, following lineage back to the DLQ, should drop less on composition. If it doesn't, the agent isn't adding value over the rules, and Phases 1 and 2 are built to measure exactly that.
+
+## Phase 1, first paid run (2027-01-02)
+
+One training incident (`amount` starts to arrive as text), given to the single agent twice, once per model. Same
+prompt, tools, limits and evidence. The bundle hash is the same in both.
+
+| | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|
+| L1 diagnosed, L2 right action, L3 resolved | yes, yes, yes | yes, yes, yes |
+| Gate | green | green |
+| Cost | US$ 0.0079 | US$ 0.0858 |
+| Time of the turn | 39 s | 25 s |
+| Calls to the model | 9 | 5 |
+| Tool calls | 21 | 21 |
+
+What this says: the whole path works with a real model, and the cost is far under the cap. Our ledger and a second
+calculation from the usage of each call agree to the last digit. The comparison with the Console is still missing.
+
+What it does not say:
+
+- One run per model is an example, not a rate. It does not show which model is better.
+- This is the easiest fault of the catalog, and the prompt fits it well. It explains the dead-letter queue, says that new
+  code does not repair old data, and warns against inventing a value. The success may come from the prompt and not from
+  the model. The other faults, in Phase 3, will tell.
+
+Two details. Haiku first cited a code file as evidence, was told that it is not one of the evidence files, and
+corrected its answer. And its patch writes the converted row to the queue when another field is broken, while Sonnet's keeps the
+row as the source sent it. Both pass the gate, which does not look at that.
