@@ -32,10 +32,14 @@ class Price:
 
 
 # https://platform.claude.com/docs/en/about-claude/pricing, read on 2027-01-02. A model that is not here is refused.
+LONG_PROMPT = 100_000  # tokens, with what comes from the cache. A longer one costs more on the models of the second table
 PRICES = {
+    "claude-haiku-5-5": Price(Decimal("0.10"), Decimal("0.125"), Decimal("0.01"), Decimal("0.50")),
     "claude-opus-5-6": Price(Decimal("4"), Decimal("5"), Decimal("0.20"), Decimal("20")),
     "claude-sonnet-5-6": Price(Decimal("2"), Decimal("2.50"), Decimal("0.10"), Decimal("10")),
 }
+
+LONG_PRICES = {"claude-haiku-5-5": Price(Decimal("0.50"), Decimal("0.625"), Decimal("0.05"), Decimal("2.50"))}
 
 
 @dataclass(frozen=True)
@@ -53,14 +57,16 @@ class Usage:
         return Usage(*(getattr(self, name) + getattr(other, name) for name in ("input", "cache_write", "cache_read", "output")))
 
 
-def price_of(model: str) -> Price:
+def price_of(model: str, prompt: int = 0) -> Price:
+    """`prompt` is the whole input of one request, in tokens. The price of every part depends on it."""
     if model not in PRICES:
         raise ValueError(f"no known price for `{model}`, so it is not called")
-    return PRICES[model]
+    return LONG_PRICES.get(model, PRICES[model]) if prompt > LONG_PROMPT else PRICES[model]
 
 
 def cost(model: str, usage: Usage) -> Decimal:
-    price = price_of(model)
+    """Of one request. The sum of several would look like one long prompt."""
+    price = price_of(model, usage.all_input)
     total = usage.input * price.input + usage.cache_write * price.cache_write
     return (total + usage.cache_read * price.cache_read + usage.output * price.output) / MILLION
 

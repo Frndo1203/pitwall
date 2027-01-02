@@ -33,10 +33,11 @@ class Solved:
 
 
 def solve_alone(
-    incident_id: str, symptom: str, ds: date, bundle: Path, repo: Path, work_dir: Path, budget: Budget, egress: Egress, model: str
+    account: str, symptom: str, ds: date, bundle: Path, repo: Path, work_dir: Path, budget: Budget, egress: Egress, model: str
 ) -> Solved:
-    """`work_dir` is new, and keeps what the agent saw and did."""
-    amount = budget.left(incident_id)
+    """`work_dir` is new, and keeps what the agent saw and did. `account` is the name in the ledger: the incident, or the
+    incident and the model when several solve the same one, because each has the limit for itself."""
+    amount = budget.left(account)
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}").strip()
     code, out, task = work_dir / "code", work_dir / "out", work_dir / "task.json"
     for folder in (code, out):
@@ -46,7 +47,7 @@ def solve_alone(
     _copy_bundle(bundle, evidence)
     task.write_text(json.dumps({"provider": "anthropic", "model": model, "symptom": symptom, "ds": str(ds), "amount": str(amount)}))
 
-    reservation = budget.reserve(incident_id, amount)  # all of it, until the turn says what it used
+    reservation = budget.reserve(account, amount)  # all of it, until the turn says what it used
     turn = run_in_container(egress, ["python", "-m", "pitwall.agents.turn"], [evidence, task], [code, out])
     (work_dir / "turn.log").write_text(turn.output, encoding="utf-8")
     if turn.exit_code:
