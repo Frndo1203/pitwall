@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
-from pitwall.docker import CLOSED, LOCKED, docker, remove
+from pitwall.docker import CLOSED, LOCKED, DockerError, docker, remove
 
 IMAGE = "pitwall-egress"
 FOLDER = Path(__file__).parents[2] / "docker" / "squid"
@@ -48,6 +48,11 @@ class Egress:
     def ca_volume(self) -> str:
         """Holds `egress-ca.crt`, which the agents have to trust, and nothing else."""
         return f"{self.name}-ca"
+
+    @property
+    def turn_label(self) -> str:
+        """On every container of an agent's turn, so that none is left behind."""
+        return f"pitwall-turn={self.name}"
 
     @classmethod
     def start(cls, read_key: Callable[[], str], name: str = "pitwall-egress", fake_api: FakeApi | None = None) -> Self:
@@ -97,13 +102,24 @@ class Egress:
             time.sleep(0.1)
 
     def stop(self) -> None:
-        """The key and the CA's private key disappear with the container. Raises if something could not be removed,
-        for example the network, while an agent is still on it."""
-        remove(self.name, networks=(self.network, self._outside), volumes=(self.ca_volume,))
+        """The key and the CA's private key disappear with the container, and then every turn of an agent goes too.
+        Raises if something could not be removed, for example the network, while another container is on it."""
+        turns = docker("ps", "--all", "--filter", f"label={self.turn_label}", "--format", "{{.Names}}").split()
+        remove(self.name, *turns, networks=(self.network, self._outside), volumes=(self.ca_volume,))
+
+    def check_running(self) -> None:
+        try:
+            running = docker("inspect", "--format", "{{.State.Running}}", self.name).strip() == "true"
+        except DockerError as error:
+            if "no such" not in str(error).lower():
+                raise
+            running = False
+        if not running:
+            raise EgressError("Squid is not running. Start it with `pitwall egress start`")
 
     def _agents(self) -> list[str]:
-        """The containers on the agents' network, without Squid."""
-        names = docker("ps", "--all", "--filter", f"network={self.network}", "--format", "{{.Names}}").splitlines()
+        """The containers that run on the agents' network, without Squid."""
+        names = docker("ps", "--filter", f"network={self.network}", "--format", "{{.Names}}").splitlines()
         return sorted(set(names) - {self.name})
 
     @property

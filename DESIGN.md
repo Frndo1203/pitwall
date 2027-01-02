@@ -378,7 +378,7 @@ the diagnosis.
 ### Keys stay outside the agents
 
 Approved by the author on 2027-01-01. It is blocks 7A and 7B of Phase 1, before the first paid
-call. 7A, the networks and Squid, is built. Squid is free software (GPLv2) and runs locally in Docker.
+call. Both are built, and have only run with a fake key. Squid is free software (GPLv2) and runs locally in Docker.
 
 **Principle.** No process that runs an agent or patched code holds a key. Only Squid adds the
 Anthropic key to a request.
@@ -411,7 +411,7 @@ server on a closed network:
 
 | Attempt from the agent container | Result |
 |---|---|
-| SDK through Squid | works; the fake server received only the key Squid added |
+| SDK through Squid | works; the fake server received only the key Squid added (`test_agent_container.py`) |
 | The agent sends its own keys | removed |
 | SDK without Squid, or without the CA | fails |
 | Another path, another method, a query string | 403 |
@@ -435,10 +435,11 @@ headers. Still without a systematic test: requests that two servers read differe
 protocol, and Squid under heavy load. So this rests on Squid's own code and on the rules, which a second review read
 line by line.
 
-**What Squid does not see.** It never reads the body of a request. A request to Anthropic can switch on Anthropic's own
-web search and web fetch, and then Anthropic contacts other sites for it. Our code decides which tools a request
-has, but that is one lock only. The second one is to turn both off in the Claude Console before the first real
-key is used. That setting covers the whole organization.
+**What Squid does not see.** It never reads the body of a request. A request can switch on tools that run on
+Anthropic's own servers, such as web search, web fetch, code execution or an MCP connector, and then Anthropic
+contacts other sites for it. The lock is in our code: no request has such a tool unless the settings of that run ask
+for it, and the default is none. A test in block 8 proves it. Turning the tools off in the Claude Console would be a
+second lock. The author chose to measure first if web search helps (block 14), so they stay on there.
 
 **Blocking the way out.** In a separate test the same day, a plain `internal` network
 blocked the internet and DNS but still reached a service on the machine through the gateway
@@ -596,6 +597,12 @@ write no patch, so they are compared on L1 and L2 only.
 The reference run uses the same source data without the failure. For most faults that is the
 same seed with the fault off. For `oom_extract` it keeps the volume spike and gives the task
 enough memory. Load timestamps are left out of the comparison.
+
+**Proposed, not approved: web search as one more comparison.** The same team, with search in the official docs of
+dbt, Airflow, DuckDB and BigQuery only, against the team without it. Only the Investigator and the Reviewer get it:
+a page is text from outside, and the Fixer never reads that. GitHub stays out, because this repo is public and holds
+the code that plants the faults. At the current cap it adds up to US$ 45 (30 incidents, 3 times). The pilot in block
+14 says what it really costs.
 
 **Headline**: the L3 rate on held-out incidents, next to the **confidently-wrong rate**: the
 share of incidents closed as `resolved` or `action_needed` with a wrong answer. Escalating

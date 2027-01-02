@@ -1,63 +1,23 @@
 """Everything a fooled agent could try to get out, or to get the key. Needs Docker. Fake key, fake server, no internet."""
 
 import json
-import secrets
 import shutil
 import subprocess
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from time import sleep
 
 import pytest
 
+from egress_helpers import HERE, KEY, NAME, PYTHON, certificate
 from pitwall import egress as egress_module
 from pitwall.docker import CLOSED, DockerError, docker, remove
 from pitwall.egress import IMAGE, Egress, EgressError, FakeApi
 
 pytestmark = pytest.mark.integration
 
-HERE = Path(__file__).parent
-PYTHON = "python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
-NAME = f"pitwall-test-{secrets.token_hex(4)}"
 LISTED = {"host", "content-type", "content-length", "connection", "accept", "user-agent", "anthropic-version"}
-KEY = f"fake-{secrets.token_hex(24)}"
-
-
-def certificate(folder: Path) -> Path:
-    """One that signs itself, so it is also the CA that Squid has to trust."""
-    folder.mkdir()
-    names = ["-subj", "/CN=api.anthropic.com", "-addext", "subjectAltName=DNS:api.anthropic.com"]
-    files = ["-keyout", folder / "api.key", "-out", folder / "api.crt"]
-    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", *names, *files]
-    subprocess.run(command, check=True, capture_output=True)
-    (folder / "api.key").chmod(0o644)  # the container has another user
-    return folder / "api.crt"
-
-
-@pytest.fixture(scope="module")
-def fake_api(tmp_path_factory) -> Iterator[FakeApi]:
-    tls = tmp_path_factory.mktemp("tls") / "tls"
-    ca = certificate(tls)
-    name = f"{NAME}-api"
-    docker("network", "create", *CLOSED, name)
-    try:
-        mounts = [f"--volume={tls}:/srv/tls:ro", f"--volume={HERE / 'fake_api.py'}:/srv/fake_api.py:ro"]
-        options = [f"--name={name}", f"--network={name}", "--network-alias=api.anthropic.com", *mounts]
-        docker("run", "--detach", *options, PYTHON, "python", "/srv/fake_api.py")
-        while "ready" not in docker("logs", name):
-            sleep(0.1)
-        yield FakeApi(name, ca)
-    finally:
-        remove(name, networks=(name,))
-
-
-@pytest.fixture(scope="module")
-def egress(fake_api: FakeApi) -> Iterator[Egress]:
-    egress = Egress.start(lambda: KEY, NAME, fake_api)
-    yield egress
-    egress.stop()
 
 
 @pytest.fixture(scope="module")

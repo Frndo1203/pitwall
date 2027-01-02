@@ -323,7 +323,7 @@ author.
 ### Block 7B: Agent turns in their container
 
 **Files:** Create `docker/agent.Dockerfile`, `src/pitwall/keychain.py`, `tests/test_keychain.py`,
-`tests/integration/test_agent_container.py`. Modify `src/pitwall/egress.py`, `src/pitwall/cli.py`
+`tests/integration/test_agent_container.py`. Create `src/pitwall/agent_container.py`. Modify `src/pitwall/cli.py`
 (`egress start`, `egress stop`) and `pyproject.toml` (the Anthropic SDK, pinned).
 
 **Interfaces:**
@@ -331,15 +331,16 @@ author.
 - Produces:
   - `read_key(service: str = "pitwall-anthropic") -> str`, which calls `security find-generic-password`.
     Raises `KeyMissing`, without quoting any output of the command.
-  - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> int`
+  - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> Turn`, with
+    `exit_code` and the raw `output`
 
-- [ ] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
+- [x] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
   argument or an environment variable. They use a separate Keychain entry with a fake key and delete it.
-- [ ] **Step 2:** Write failing integration tests: the official SDK in the container gets a reply from the fake
+- [x] **Step 2:** Write failing integration tests: the official SDK in the container gets a reply from the fake
   API, which received the key from Squid; the container has no key in its environment or files, no Docker
   socket, and no path that was not listed; labels and `pitwall_lab` are not in the image.
-- [ ] **Step 3:** Implement. The container gets `HTTPS_PROXY`, `egress-ca.crt` and a placeholder key.
-- [ ] **Step 4:** All tests pass with the fake key. Show the author the whole path, from the Keychain to the
+- [x] **Step 3:** Implement. The container gets `HTTPS_PROXY`, `egress-ca.crt` and a placeholder key.
+- [x] **Step 4:** All tests pass with the fake key. Show the author the whole path, from the Keychain to the
   fake API. Commit `feat: agent turns run without a key`.
 
 ### Block 8: Cost caps and the single agent
@@ -352,6 +353,14 @@ The workspace used only by Pitwall exists, with its own key in the Keychain and 
 Before the first call, check in the Console that the month's credit is active, and how much is left. The
 credit belongs to the whole account, so if other uses spend from it, the `per_month` cap below must be lower
 than what they leave.
+
+Found in the review of Block 7B, for this block:
+- The SDK retries twice by default, and each try can cost. Use `max_retries=0`, or reserve each try.
+- The SDK waits 600 seconds for a reply, as long as a whole turn. Give it less.
+- Squid refuses `count_tokens`, so `reserve` needs its own upper estimate of the input.
+- Squid refuses a body over 400 KB. Limit the history, and turn 403 and 413 into clear messages.
+- The budget ledger stays on the Mac. In a folder that the container can write, an agent could raise its own cap.
+- `run_in_container` has no way yet to pass the model and the provider.
 
 **Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
 `tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`
@@ -368,7 +377,9 @@ than what they leave.
 - [ ] **Step 1:** Write failing tests: a call that could pass either cap is not sent; the ledger survives a
   restart; an unsettled reservation counts as spent; a call without a known price is refused; a
   malformed reply is returned to the model once, then ends as `escalated`; the 41st tool call is refused; the
-  key never appears in an error, a log or a recording.
+  key never appears in an error, a log or a recording; no request has a tool that runs on Anthropic's servers
+  (web search, web fetch, code execution, MCP connector) unless the settings of the run name it, and the default is
+  none.
 - [ ] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
 - [ ] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
 - [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
@@ -434,10 +445,21 @@ at any time).
 **Files:** Modify `LEARNING.md`, `DESIGN.md` (limits), `README.md` (status)
 
 - [ ] **Step 1:** Run the 3 dev incidents from the Airflow failure to the deploy, for the team and for the
-  single agent. Print the worst-case cost first.
+  single agent. Print the worst-case cost first. Then the team again on the same 3, with web search: a pilot, up
+  to US$ 1.50 more, with the same US$ 0.50 per incident.
 - [ ] **Step 2:** Report L1, L2, L3, confidently wrong, cost, time and messages per incident, and what
   failed. Three incidents are an example, not a rate: say so. Do not run held-out incidents.
+  For the pilot, also report the number of searches. Expect little from it: the 3 incidents are one fault, a
+  field that changed its type, and the official docs say nothing about Acme's contract. No difference here would
+  not mean that search is useless for the dbt and BigQuery errors of Phase 3.
 - [ ] **Step 3:** Recalibrate the limits with the author and write the Phase 1 entry.
 - [ ] **Step 4:** Commit `docs: Phase 1 results`.
+
+Rules of the search pilot:
+- Only the Investigator and the Reviewer search. A page is text from outside, and the Fixer never reads that.
+- `allowed_domains` has the official docs of dbt, Airflow, DuckDB and BigQuery. Never GitHub: this repo is public
+  and holds the code that plants the faults.
+- `max_uses` is set, and the budget reserves the price of each search and the tokens of its results before the
+  call. Check the current price first.
 
 *Phase exit:* the criteria in `DESIGN.md`, Phase 1.
