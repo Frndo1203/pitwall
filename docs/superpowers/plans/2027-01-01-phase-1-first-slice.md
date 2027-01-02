@@ -33,8 +33,9 @@ Docker and Airflow 3 as their blocks need them.
 - People see the agents by the display names in `DESIGN.md`, "The agents". Code and messages keep the ids. The
   block that posts to Slack (Phase 2) reads the names from one map.
 - Code, docs and commits in English. No Co-Authored-By trailer.
-- The author approved the push, pull request and merge of Blocks 1 to 7, each with the secret checks clean and
-  CI green. Stop before Block 7A. Never use
+- The author approved the push, pull request and merge of every block of this plan, each with an independent
+  review, the secret checks clean and CI green. Before the first paid call, stop and report the model, its price,
+  the most the run can cost and the credit left. Stop after Block 14. Never use
   `git push --mirror`.
 - Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
   check-your-understanding question. Split a block that outgrows this.
@@ -282,6 +283,10 @@ Found in the review of Block 4, for this block:
   `internal` and `gateway_mode_ipv4=isolated`), no secrets, a non-root user, and memory and time limits. Merge only if `main` has not moved.
 - [x] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
   `feat: gate that merges only after a green re-run`.
+
+**After the review of Block 7**, approved by the author on 2027-01-01, in a pull request of its own: check 3
+compares every final table with the source, and a sixth check breaks one row on purpose and asks for a red. A
+later day that the Fixer cannot predict, in check 5, is left for later.
 
 ### Block 7A: Closed networks and Squid
 

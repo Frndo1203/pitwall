@@ -282,19 +282,22 @@ is not the output of a run.
 ## The gate
 
 "Green" is easy to fake: delete the failing test and everything passes. So the gate runs
-five checks in order and stops at the first failure.
+six checks in order and stops at the first failure.
 
 1. **The patch is allowed.** Only the listed paths, at most 80 changed lines.
 2. **The problem reproduces.** In a sandbox rebuilt from `(seed, fault_spec)`, the same check
    fails without the patch.
 3. **The problem is gone.** With the patch and its actions, that check passes, the number
-   of rows received matches the rows in the source files, and every row of `fct_invoices` has the
+   of rows received matches the rows in the source files, and every row of every final table has the
    values of the source. The mock API's own count is not enough: a patch that stops at page 1 lowers
    both counts. Acme's count is not enough either, because `load.py` writes it and the Fixer may edit
    `load.py`.
 4. **Nothing else broke.** Every other check passes on the failing day.
 5. **It stays fixed.** A second day runs green with the same fault triggered again, and matches the
    source too. Without this, a one-time repair of the data would pass and leave the bug in place.
+
+6. **The check still works.** On a third day the source sends one row that no contract should accept. The same
+   check has to fail in the patched build itself, and exactly that row has to be missing.
 
 **Nothing that the patch can write counts as proof.** Patched code runs inside the ingestion and inside
 dbt, so it could forge a result file, or leave a macro in the database that changes what `count(*)` means. So
@@ -306,6 +309,9 @@ never uses the patched contract.
 
 The patch is one commit on top of `main`. Commits in between would enter the history of `main` without
 anyone having looked at them.
+
+Check 6 came out of an attack on the gate: a patch to `load.py` recorded the rows it loaded as the rows it
+received. Every number was right that day, and the completeness check could never fail again.
 
 If the sandbox itself fails, for example because Docker stopped or the code of `main` cannot run, the gate gives
 no result at all. That never costs the Fixer one of its runs.
@@ -322,18 +328,11 @@ In the lab the fault can be rebuilt from its seed. A real company cannot do that
 limit belongs in the final write-up. The sandbox never tells the agents that a fault was
 planted.
 
-**Known gaps.** Found by attacking the gate in Block 7. The first two and the last have a test named
-`test_gap_...` that shows it.
-
-| A patch that | Passes because | Could be closed by |
-|---|---|---|
-| damages a table other than `fct_invoices` | check 3 compares the invoices only | comparing every final table with the source |
-| makes `load.py` record the rows it loaded as the rows received | the numbers are right today, and only the next lost row goes unnoticed | breaking one row on purpose after the green run, and asking for a red check |
-| blinds a check inside dbt and restores it before the build ends | the checks of `main` run on the copy, where nothing is wrong | the same: breaking one row, and asking the patched build for a red check |
-| works until a date after the second day | check 5 runs one day | running a later day that the Fixer cannot predict |
-
-Two more have no test: code that recognizes the sandbox and behaves well only there, and code that fills the
-disk before its time runs out. The human reads the diff for these.
+**Known gaps.** A fix that works until a date after the third day passes, because checks 5 and 6 run only the
+two days after the failure. `test_gap_a_fix_that_expires` shows it. Running a later day that the Fixer cannot
+predict would reduce the gap; the author left it for later. Two more have no test: code that recognizes the
+sandbox and behaves well only there, and code that fills the disk before its time runs out. The human reads the
+diff for these.
 
 **The button.** It is tied to one commit and its list of actions, and works once. If `main`
 moved, a new approval is needed. Only the approver's ID can press it. If production fails
