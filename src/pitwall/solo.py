@@ -9,9 +9,9 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from pitwall.agent_container import TurnFailed, run_in_container
+from pitwall.agent_container import TurnFailed, build_image, run_in_container
 from pitwall.agents.single import Answer
-from pitwall.budget import Budget
+from pitwall.budget import Budget, BudgetExceeded
 from pitwall.egress import Egress
 from pitwall.evidence import Evidence
 from pitwall.git import git
@@ -38,6 +38,10 @@ def solve_alone(
     """`work_dir` is new, and keeps what the agent saw and did. `account` is the name in the ledger: the incident, or the
     incident and the model when several solve the same one, because each has the limit for itself."""
     amount = budget.left(account)
+    if not amount:
+        raise BudgetExceeded(f"nothing is left for `{account}`")
+    egress.check_running()  # before the money is set aside
+    build_image()
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}").strip()
     code, out, task = work_dir / "code", work_dir / "out", work_dir / "task.json"
     for folder in (code, out):
@@ -67,6 +71,8 @@ def solve_alone(
         | answer.model_dump(mode="json", include={"category", "origin_layer", "resolution_types", "evidence", "human_step"})
     )
     commit = commit_edits(repo, base, code)
+    if (commit != base) != ("code_fix" in answer.resolution_types):
+        raise TurnFailed("the changed code and the answer do not say the same")
     actions = [action.model_dump(mode="json") for action in answer.actions]
     patch = parse({"type": "patch", "from": "fixer", "text": answer.summary, "commit": commit, "actions": actions})
     return Solved(diagnosis, patch, None, **numbers)

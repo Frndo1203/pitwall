@@ -23,6 +23,8 @@ from pitwall.vocabulary import REPAIRS, Category, Layer, ResolutionType
 PROMPT = Path(__file__).parent / "prompts" / "single.md"
 MAX_LINES = 400
 MAX_CHARS = 20_000
+TOOL_CALLS = 40
+SECONDS = 1_140  # a minute less than the container has, so that the turn ends by itself and reports its cost
 
 
 class _Arguments(BaseModel):
@@ -52,12 +54,14 @@ class Answer(_Arguments):
     resolution_types: list[ResolutionType] = Field(min_length=1, description="everything the incident needs, and nothing else")
     evidence: list[Quote] = Field(min_length=1)
     actions: list[RepairAction] = Field([], description="run in this order, after your code is in place")
-    human_step: HumanStep | None = Field(None, description="only when a person has to act")
+    human_step: HumanStep | None = Field(
+        None, description="what has to be done and where. Needed unless the incident needs a code_fix, config_fix or data_backfill"
+    )
 
     @model_validator(mode="after")
     def check_human_step(self) -> Self:
         if self.human_step is None and ("human_action" in self.resolution_types or REPAIRS.isdisjoint(self.resolution_types)):
-            raise ValueError("human_step is needed when a person has to act")
+            raise ValueError("human_step is needed here: say what has to be done, and where")
         return self
 
 
@@ -85,9 +89,9 @@ class Workspace:
     def finish(self) -> Tool:
         return Tool(
             FINISH,
-            "Gives your answer and ends the work. `replay_dlq` checks the queued rows against the contract in contracts.py "
-            "again and loads the ones that pass. It does not run extract.py. `rebuild_day` asks the source for the day "
-            "again. `full_refresh` builds one dbt model from zero.",
+            "Gives your answer and ends the work. Actions: `replay_dlq` checks the rows that wait in the queue for a day "
+            "again and loads the ones that pass. `rebuild_day` asks the source for a day of one entity again and replaces "
+            "it. `full_refresh` builds one dbt model from zero.",
             Answer,
             self._check,
         )
@@ -97,7 +101,7 @@ class Workspace:
 
     def _read_evidence(self, arguments: ReadFile) -> str:
         try:
-            return self._evidence.read(arguments.file, arguments.offset, arguments.limit)
+            return _part(self._evidence.lines(arguments.file), arguments)
         except (OutsideBundle, FileNotFoundError) as error:
             raise ToolError(str(error)) from None
 
@@ -106,8 +110,7 @@ class Workspace:
         return "\n".join(f"{file} (you may edit this)" if is_editable(file) else file for file in files)
 
     def _read_code(self, arguments: ReadFile) -> str:
-        lines = self._file(arguments.file).read_text(encoding="utf-8").split("\n")
-        return "\n".join(lines[arguments.offset : arguments.offset + arguments.limit])[:MAX_CHARS]
+        return _part(self._file(arguments.file).read_text(encoding="utf-8").split("\n"), arguments)
 
     def _edit_code(self, arguments: EditFile) -> str:
         if not is_editable(arguments.file):
@@ -148,7 +151,22 @@ class Workspace:
         return "accepted"
 
 
+def _part(lines: list[str], arguments: ReadFile) -> str:
+    """Says what it leaves out. Otherwise a file looks complete that is not."""
+    last = min(arguments.offset + arguments.limit, len(lines))
+    text = "\n".join(lines[arguments.offset : last])
+    notes = []
+    if len(text) > MAX_CHARS:
+        notes.append(f"cut here: {len(text) - MAX_CHARS} more characters in these lines")
+        text = text[:MAX_CHARS]
+    if arguments.offset or last < len(lines):
+        notes.append(f"lines {arguments.offset + 1} to {last} of {len(lines)}")
+    return "\n".join([text, *(f"[{note}]" for note in notes)])
+
+
 def solve(llm: LLM, evidence: Path, code: Path, symptom: str, ds: date, amount: Decimal) -> TurnResult:
     workspace = Workspace(evidence, code)
     prompt = f"{symptom}\nThe day that failed is {ds}. What was saved at that moment is in the evidence files."
-    return run_turn(llm, PROMPT.read_text(encoding="utf-8"), prompt, workspace.tools(), workspace.finish(), Purse(amount))
+    system = PROMPT.read_text(encoding="utf-8").format(tool_calls=TOOL_CALLS, minutes=SECONDS // 60)
+    tools, finish = workspace.tools(), workspace.finish()
+    return run_turn(llm, system, prompt, tools, finish, Purse(amount), max_tool_calls=TOOL_CALLS, seconds=SECONDS)

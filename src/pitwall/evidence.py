@@ -27,6 +27,9 @@ class Evidence:
             return f"{text[:MAX_CHARS]}\n[cut here: {len(text) - MAX_CHARS} more characters]"
         return text
 
+    def lines(self, file: str) -> list[str]:
+        return self._text(file).split("\n")
+
     def contains(self, file: str, quote: str) -> bool:
         """True if the file has this exact text. An empty quote proves nothing."""
         return bool(quote.strip()) and quote in self._text(file)

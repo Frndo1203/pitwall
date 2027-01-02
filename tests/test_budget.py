@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pitwall.budget import Budget, BudgetExceeded, Purse, Usage, cost, worst_case
+from pitwall.budget import Budget, BudgetExceeded, Purse, Reservation, Usage, cost, worst_case
 
 D = Decimal
 JANUARY = datetime(2027, 1, 31, 23, 59, tzinfo=UTC)
@@ -95,6 +95,16 @@ def test_a_broken_ledger_stops_everything(tmp_path: Path) -> None:
         file.write('{"reserve": "cut in the mid')
     with pytest.raises(ValueError, match="line 2"):
         budget(tmp_path).reserve("b", D("0.01"))
+
+
+def test_only_an_open_reservation_can_be_settled(tmp_path: Path) -> None:
+    ledger = budget(tmp_path)
+    reservation = ledger.reserve("a", D("0.10"))
+    with pytest.raises(ValueError, match="negative"):
+        ledger.settle(reservation, D("-5"))
+    with pytest.raises(ValueError, match="no such"):
+        ledger.settle(Reservation("other", D("1")), D("0"))
+    assert ledger.left("a") == D("0.40")
 
 
 @pytest.mark.parametrize("amount", [D("0"), D("-1")])

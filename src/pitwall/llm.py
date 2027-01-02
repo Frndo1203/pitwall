@@ -1,6 +1,7 @@
 """One call to a model. Everything else here keeps a call from being a surprise: its price, its tools, its errors."""
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -13,7 +14,7 @@ MAX_BODY = 380_000  # bytes. Squid refuses a request over 400 KB
 
 
 class LLMError(RuntimeError):
-    """The call gave no reply. `billed` is False only when it certainly cost nothing."""
+    """The call gave no reply. `billed` is False only when the API refused the request before it did any work."""
 
     def __init__(self, text: str, billed: bool = True) -> None:
         super().__init__(text)
@@ -64,12 +65,18 @@ class AnthropicLLM:
                 max_tokens=max_tokens,
                 cache_control={"type": "ephemeral"},
                 output_config={"effort": self._effort},
+                inference_geo="global",  # another place costs 10% more, and a workspace can have one as its default
             )
         # The text of an error can quote the request, so only its kind goes on.
         except self._errors.APIStatusError as error:
-            raise LLMError(f"the API answered {error.status_code}", billed=False) from None
+            kind = (error.body or {}).get("error", {}).get("type") if isinstance(error.body, dict) else None
+            word = f" ({kind})" if isinstance(kind, str) and re.fullmatch("[a-z_]{1,40}", kind) else ""
+            maybe_billed = error.status_code >= 500 or error.status_code in (408, 409)
+            raise LLMError(f"the API answered {error.status_code}{word}", billed=maybe_billed) from None
         except self._errors.APIError as error:
             raise LLMError(f"no answer from the API: {type(error).__name__}") from None
+        except UnicodeError:  # half a character, which the model can write in a tool call
+            raise LLMError("the conversation has text that cannot be sent", billed=False) from None
         used = message.usage
         usage = Usage(used.input_tokens, used.cache_creation_input_tokens or 0, used.cache_read_input_tokens or 0, used.output_tokens)
         return Reply([block.to_dict() for block in message.content], message.stop_reason or "unknown", usage)
@@ -85,7 +92,7 @@ class RecordedLLM:
 
     def complete(self, system: str, messages: list[Json], tools: list[Json], max_tokens: int) -> Reply:
         check_tools(tools)
-        self.requests.append(json.loads(json.dumps({"system": system, "messages": messages, "tools": tools})))
+        self.requests.append(json.loads(json.dumps({"system": system, "messages": messages, "tools": tools, "max_tokens": max_tokens})))
         if not self._replies:
             raise LLMError("the recording has no more replies", billed=False)
         reply = self._replies.pop(0)

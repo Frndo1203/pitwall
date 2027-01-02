@@ -1,16 +1,22 @@
 """The single agent's tools, with a small bundle and a copy of Acme's code. No AI."""
 
 import json
+import os
 import shutil
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import get_args
 
 import pytest
 
+from pitwall import solo
+from pitwall.agent_container import Turn, TurnFailed
 from pitwall.agents.loop import ToolError
 from pitwall.agents.single import PROMPT, Answer, EditFile, Nothing, ReadFile, Workspace, solve
+from pitwall.budget import Budget, BudgetExceeded
+from pitwall.egress import Egress, EgressError
 from pitwall.git import git
 from pitwall.llm import RecordedLLM
 from pitwall.patch_policy import check_patch
@@ -82,6 +88,15 @@ def test_it_edits_only_the_list(workspace: Workspace, file: str) -> None:
             run(workspace, "edit_code", EditFile(file=file, old=old, new="x"))
 
 
+def test_a_part_of_a_file_says_that_it_is_a_part(workspace: Workspace, evidence: Path) -> None:
+    (evidence / "long.txt").write_text("\n".join(map(str, range(1, 501))))
+    (evidence / "wide.txt").write_text("x" * 30_000)
+    assert run(workspace, "read_evidence", ReadFile(file="long.txt")).endswith("\n200\n[lines 1 to 200 of 500]")
+    assert run(workspace, "read_evidence", ReadFile(file="long.txt", offset=498)) == "499\n500\n[lines 499 to 500 of 500]"
+    assert run(workspace, "read_evidence", ReadFile(file="wide.txt")).endswith("x\n[cut here: 10000 more characters in these lines]")
+    assert "[" not in run(workspace, "read_evidence", ReadFile(file="warehouse/table_counts.json"))
+
+
 def test_an_edit_needs_a_text_that_is_there_once(workspace: Workspace, code: Path) -> None:
     for old in ("no such text", "return"):
         with pytest.raises(ToolError, match="must be there once"):
@@ -114,8 +129,9 @@ def test_the_answer_is_checked(workspace: Workspace) -> None:
     run(workspace, "edit_code", EditFile(file=CONTRACTS, old="def find_error", new="def  find_error"))
     with pytest.raises(ToolError, match="not in resolution_types"):
         check(answer())
-    with pytest.raises(ValueError, match="human_step"):
+    with pytest.raises(ValueError, match="human_step is needed here"):
         answer(resolution_types=["retry_wait"])
+    answer(resolution_types=["retry_wait"], human_step={"action": "run it again in an hour", "target": "extract"})
 
 
 def test_the_prompt_and_the_tools_give_nothing_away(workspace: Workspace) -> None:
@@ -123,7 +139,7 @@ def test_the_prompt_and_the_tools_give_nothing_away(workspace: Workspace) -> Non
     text = PROMPT.read_text() + json.dumps([tool.to_dict() for tool in (*workspace.tools(), workspace.finish())])
     text = text.replace('"default"', "")  # a word of JSON Schema
     text = text.replace(json.dumps(list(get_args(Category)))[1:-1], "")  # every category is listed, so none stands out
-    words = ["fault", "inject", "planted", "synthetic", "label", "benchmark", "amount", "currency", "as text"]
+    words = ["fault", "inject", "planted", "synthetic", "label", "benchmark", "amount", "currency", "as text", "contracts.py"]
     words += [template.id for template in load_catalog(ROOT / "faults/catalog.yaml")]
     assert [word for word in words if word in text.lower()] == []
 
@@ -167,3 +183,92 @@ def test_a_link_in_the_edited_code_is_not_followed(repo: Path, code: Path, tmp_p
 def test_a_cost_that_cannot_be_is_counted_as_all_of_it(said: dict) -> None:
     assert _cost(said, Decimal("0.50")) == Decimal("0.50")
     assert _cost({"cost": "0.12"}, Decimal("0.50")) == Decimal("0.12")
+
+
+# A whole turn, with a container that only pretends
+
+
+@pytest.fixture
+def solve_with(monkeypatch, repo: Path, evidence: Path, tmp_path: Path):
+    budget = Budget(tmp_path / "ledger.jsonl")
+
+    def run(result: dict | None, exit_code: int = 0, edit: bool = False):
+        def container(egress, command, readable, writable) -> Turn:
+            assert budget.left("a") == 0  # set aside before the turn starts
+            code, out = writable
+            assert sorted(path.name for path in readable) == ["evidence", "task.json"]
+            if edit:
+                (code / CONTRACTS).write_text("x = 1\n")
+            if result is not None:
+                (out / "result.json").write_text(json.dumps({"cost": "0.10", "calls": 2, "tool_calls": 3, "gave_up": None} | result))
+            return Turn(exit_code, "log")
+
+        monkeypatch.setattr(solo, "run_in_container", container)
+        monkeypatch.setattr(solo, "build_image", lambda: None)
+        egress = SimpleNamespace(check_running=lambda: None)
+        return solo.solve_alone("a", "failed", date(2026, 1, 8), evidence, repo, tmp_path / "work", budget, egress, "claude-haiku-5-5")
+
+    run.budget = budget
+    return run
+
+
+GOOD = answer(resolution_types=["code_fix"]).model_dump(mode="json")
+
+
+def test_a_turn_becomes_a_diagnosis_and_a_patch(solve_with) -> None:
+    solved = solve_with({"answer": GOOD}, edit=True)
+    assert solved.diagnosis.category == GOOD["category"] and solved.patch.commit and solved.cost == Decimal("0.10")
+    assert solve_with.budget.left("a") == Decimal("0.40")
+
+
+def test_a_turn_without_an_answer(solve_with) -> None:
+    solved = solve_with({"answer": None, "gave_up": "why"})
+    assert (solved.patch, solved.gave_up) == (None, "why") and solve_with.budget.left("a") == Decimal("0.40")
+
+
+@pytest.mark.parametrize(
+    "result, options",
+    [
+        ({"answer": GOOD}, {"exit_code": 1, "edit": True}),
+        ({"answer": GOOD | {"evidence": [{"file": "warehouse/dlq_samples.jsonl", "quote": "invented"}]}}, {"edit": True}),
+        ({"answer": GOOD}, {"edit": False}),
+        ({"answer": answer().model_dump(mode="json")}, {"edit": True}),
+    ],
+    ids=["it crashed", "a quote that is not there", "code_fix without code", "code without code_fix"],
+)
+def test_what_comes_back_is_checked_again(solve_with, result: dict, options: dict) -> None:
+    with pytest.raises(TurnFailed):
+        solve_with(result, **options)
+
+
+def test_a_turn_that_says_nothing_keeps_the_money(solve_with) -> None:
+    with pytest.raises(FileNotFoundError):
+        solve_with(None)
+    assert solve_with.budget.left("a") == 0
+    with pytest.raises(BudgetExceeded, match="nothing is left"):
+        solve_with({"answer": None})
+
+
+def test_without_squid_no_money_is_set_aside(repo: Path, evidence: Path, tmp_path: Path) -> None:
+    budget = Budget(tmp_path / "ledger.jsonl")
+    with pytest.raises(EgressError):
+        solo.solve_alone("a", "f", date(2026, 1, 8), evidence, repo, tmp_path / "work", budget, Egress("pitwall-test-none"), "claude-haiku-5-5")
+    assert budget.left("a") == Decimal("0.50")
+
+
+def test_a_huge_file_or_a_pipe_is_not_read(tmp_path: Path) -> None:
+    (tmp_path / "huge").write_bytes(b"x" * (solo.MAX_FILE + 1))
+    with pytest.raises(ValueError, match="not a plain file"):
+        read_plain_file(tmp_path / "huge")
+    os.mkfifo(tmp_path / "pipe")
+    with pytest.raises(ValueError, match="not a plain file"):
+        read_plain_file(tmp_path / "pipe")
+
+
+def test_the_copy_of_the_evidence_follows_no_link(tmp_path: Path) -> None:
+    (tmp_path / "bundle").mkdir()
+    (tmp_path / "label.json").write_text("what really happened")
+    (tmp_path / "bundle/a.txt").write_text("a")
+    (tmp_path / "bundle/link.txt").symlink_to("../label.json")
+    solo._copy_bundle(tmp_path / "bundle", tmp_path / "copy")
+    assert [path.name for path in (tmp_path / "copy").iterdir()] == ["a.txt"]

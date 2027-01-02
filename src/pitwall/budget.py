@@ -6,6 +6,7 @@ that cannot reach the ledger, so it gets a `Purse` with an amount that is alread
 
 import fcntl
 import json
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -169,6 +170,7 @@ class Budget:
     def _write(self, line: dict) -> None:
         self._file.write(json.dumps(line) + "\n")
         self._file.flush()
+        os.fsync(self._file.fileno())  # before the money is spent
 
 
 def _spent(lines: list[dict]) -> list[tuple[str, str, Decimal]]:
