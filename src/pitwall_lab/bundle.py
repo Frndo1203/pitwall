@@ -14,7 +14,8 @@ from typing import Any
 
 import duckdb
 
-from pitwall_lab.incident import FaultSpec, git
+from pitwall.git import git
+from pitwall_lab.incident import FaultSpec
 from pitwall_lab.label import FaultTemplate, make_label
 
 DLQ_ROWS = 50

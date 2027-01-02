@@ -22,16 +22,24 @@ build-backend = "uv_build"
 module-name = ["pitwall", "pitwall_lab"]
 
 [dependency-groups]
-dev = [
+# What Acme's code needs, and what the source API needs. Each is also an image of the gate's sandbox.
+acme = [
     "dbt-core==1.12.8",
     "dbt-duckdb==1.12.0",
     "duckdb==2.0.1",
-    "fastapi==0.170.9",
     "httpx2==2.18.4",
-    "pytest==9.1.1",
+]
+source-api = [
+    "fastapi==0.170.9",
     "uvicorn==0.58.0",
+]
+dev = [
+    { include-group = "acme" },
+    { include-group = "source-api" },
+    "pytest==9.1.1",
 ]
 
 [tool.pytest.ini_options]
 # Acme's code is a separate project, so the tests find it by path.
 pythonpath = ["acme/ingestion"]
+markers = ["integration: needs Docker"]

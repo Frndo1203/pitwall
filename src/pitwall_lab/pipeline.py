@@ -87,13 +87,17 @@ def build(work_dir: Path, ds: date) -> set[str]:
     stopped = _run(work_dir, ds, "dbt_build", ["dbt.cli.main", *args], env)
     if not results.exists():
         return {"dbt_build"}
+    return failed_nodes(results.read_text(), ACME / "dbt") or stopped
+
+
+def failed_nodes(results: str, project: Path, folders: tuple[str, ...] = ("models", "tests")) -> set[str]:
+    """The project's models and checks that failed in dbt's `run_results.json`, or are not in it."""
     # A unique_id is `<type>.<project>.<name>`.
-    nodes = json.loads(results.read_text())["results"]
-    status = {node["unique_id"].split(".")[2]: node["status"] for node in nodes}
+    status = {node["unique_id"].split(".")[2]: node["status"] for node in json.loads(results)["results"]}
     failed = {name for name, result in status.items() if result in ("error", "fail", "warn")}
     # dbt still exits 0 when a model or a check is gone. The original says what has to run.
-    expected = {path.stem for folder in ("models", "tests") for path in (ACME / "dbt" / folder).glob("*.sql")}
-    return failed | (expected - status.keys()) or stopped
+    expected = {path.stem for folder in folders for path in (project / folder).glob("*.sql")}
+    return failed | (expected - status.keys())
 
 
 def _load(work_dir: Path, ds: date) -> set[str]:

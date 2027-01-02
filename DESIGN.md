@@ -287,12 +287,23 @@ five checks in order and stops at the first failure.
 1. **The patch is allowed.** Only the listed paths, at most 80 changed lines.
 2. **The problem reproduces.** In a sandbox rebuilt from `(seed, fault_spec)`, the same check
    fails without the patch.
-3. **The problem is gone.** With the patch and its actions, that check passes, and the number
-   of rows received matches the rows in the source files. The mock API's own count is not enough: a patch
-   that stops at page 1 lowers both counts.
+3. **The problem is gone.** With the patch and its actions, that check passes, the number
+   of rows received matches the rows in the source files, and every row of `fct_invoices` has the
+   values of the source. The mock API's own count is not enough: a patch that stops at page 1 lowers
+   both counts. Acme's count is not enough either, because `load.py` writes it and the Fixer may edit
+   `load.py`.
 4. **Nothing else broke.** Every other check passes on the failing day.
-5. **It stays fixed.** A second day runs green with the same fault triggered again. Without
-   this, a one-time repair of the data would pass and leave the bug in place.
+5. **It stays fixed.** A second day runs green with the same fault triggered again, and matches the
+   source too. Without this, a one-time repair of the data would pass and leave the bug in place.
+
+**Nothing that the patch can write counts as proof.** Patched code runs inside the ingestion and inside
+dbt, so it could forge a result file. So the checks run a second time in a container of their own, with
+the dbt project of `main`, and another container without Acme's code reads the tables. The expected rows
+are the lab's source files from before the API changes a type. They already have the right types, so the
+gate converts nothing and never uses the patched contract.
+
+The patch is one commit on top of `main`. Commits in between would enter the history of `main` without
+anyone having looked at them.
 
 If all pass, the gate merges that exact commit into `main`. If one fails, the Fixer gets a
 typed result: check name, expected and found counts, and error class. The raw error text can

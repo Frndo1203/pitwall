@@ -21,7 +21,7 @@ TEMPLATE = next(t for t in CATALOG if t.id == "schema_mismatch_dlq")
 DEV = TEMPLATE.pools["dev"]
 # The bundle of the first dev entry with seed 7, on any computer. It changes when Acme's code, the generator, dbt
 # or the bundle changes. Then put the new one here: agent runs recorded on the old bundle no longer compare.
-PINNED = "ab994586e961f64598d685fa8f81cd818104687a2e2ae98846639ad3a0b0a75e"
+PINNED = "c672b2945474bd4beb51d644435797803d1724419a841097015eebfde2a4c2dd"
 
 
 def spec(params: dict) -> FaultSpec:
