@@ -50,3 +50,35 @@ row as the source sent it. Both pass the gate, which does not look at that.
 gets, so that the team and the single agent know the same. Two things are new: what the three repair actions do is now
 with those facts, and a day that only comes when its task runs again is no backfill. Quotes have a limit of 300
 characters. So the two runs above do not compare directly with later ones.
+
+## Phase 1, block 9: is the small model enough? (2027-01-02)
+
+Only the first diagnosis of the investigator, 5 times on each of the 3 training incidents. The rule was written before
+the runs: fewer than 13 of 15 right, or one answer that is confidently wrong, means that Haiku is not enough. Same code,
+prompt and evidence for both models. No run was cut or repeated.
+
+| | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|
+| Right (L1 and L2) | 10 of 15 | 15 of 15 |
+| Named the right cause and layer (two refused answers of Haiku checked by reading) | 15 of 15 | 15 of 15 |
+| Confidently wrong | 0 | 0 |
+| First answer accepted | 0 of 15 | 15 of 15 |
+| Cost of one turn | US$ 0.005 | US$ 0.077 |
+| Time of one turn | 28 s | 23 s |
+
+By the rule, Haiku is not enough with this prompt.
+
+Why it missed 5:
+
+- In all 15 runs its first answer cited a code file as evidence, and was refused. In 2 it cited another code file the
+  second time, and the turn was over. The prompt never says that only the evidence files count, and the error names one
+  problem at a time.
+- In 3 it asked for the replay in words and left `data_backfill` out. One wrote "no backfill is needed beyond the
+  replay". Our definition does not say that a replay is a backfill.
+
+So Haiku reasons well enough here, and trips over what we left unsaid. Sonnet reads the same gaps the right way. Both
+things are true: the prompt has two holes, and the small model needs them closed.
+
+What this does not say: all three incidents are one fault, and the easiest one. If we now improve the prompt until
+Haiku passes on these same 3, the number will look better than the model is. The held-out incidents stay unseen.
+
