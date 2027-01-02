@@ -100,7 +100,7 @@ def test_a_mistake_with_a_tool_goes_back_and_costs_no_second_chance(play, call: 
 def test_a_bad_answer_gets_one_second_chance(play, bad: dict) -> None:
     assert play(bad, DONE)[0].answer == Number(value=4)
     result, model, _ = play(bad, bad, DONE)
-    assert (result.answer, result.gave_up, result.calls) == (None, NO_ANSWER, 2)
+    assert (result.answer, result.gave_up, result.calls, result.broken) == (None, NO_ANSWER, 2, False)
 
 
 def test_every_call_of_a_tool_gets_a_result_also_in_a_cut_reply(play) -> None:
@@ -224,7 +224,8 @@ def test_a_call_without_a_reply(billed: bool, spent: str) -> None:
             raise LLMError("no answer", billed=billed)
 
     purse = Purse(D("1"))
-    assert run_turn(Broken(), "s", "p", TOOLS, FINISH, purse).gave_up == "no answer"
+    result = run_turn(Broken(), "s", "p", TOOLS, FINISH, purse)
+    assert (result.gave_up, result.broken) == ("no answer", True)
     assert (purse.spent > 0) == (spent == "above")
 
 

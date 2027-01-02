@@ -42,6 +42,7 @@ class Tool:
 class TurnResult:
     answer: BaseModel | None = None
     gave_up: str | None = None  # why there is no answer. Our own words, never the model's
+    broken: bool = False  # it ended because of the network or the API, and says nothing about the model
     tool_calls: int = 0
     calls: int = 0
     usage: Usage = field(default_factory=Usage)
@@ -88,6 +89,7 @@ def run_turn(
         except LLMError as error:
             if not error.billed:
                 purse.settle(reservation, Decimal(0))
+            result.broken = True
             return _give_up(result, purse, str(error))
         purse.settle(reservation, cost(llm.model, reply.usage))
         result.calls += 1

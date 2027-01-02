@@ -23,6 +23,7 @@ class Came:
     cost: Decimal
     calls: int
     tool_calls: int
+    broken: bool = False  # by the network or the API
 
 
 def take_turn(
@@ -48,7 +49,7 @@ def take_turn(
     cost = cost_of(result, amount)
     budget.settle(reservation, cost)
     gave_up = None if result["answer"] is not None else str(result["gave_up"])[:200]
-    return Came(result["answer"], gave_up, cost, int(result["calls"]), int(result["tool_calls"]))
+    return Came(result["answer"], gave_up, cost, int(result["calls"]), int(result["tool_calls"]), bool(result.get("broken")))
 
 
 def check_out(repo: Path, commit: str, folder: Path) -> None:

@@ -28,6 +28,7 @@ def main(root: Path = Path("/srv")) -> int:
     result = {
         "answer": answer,
         "gave_up": done.gave_up,
+        "broken": done.broken,
         "tool_calls": done.tool_calls,
         "calls": done.calls,
         "cost": str(done.cost),

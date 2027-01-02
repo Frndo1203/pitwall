@@ -46,6 +46,7 @@ class Team:
         self._end = clock() + SECONDS
         self.tool_calls = self.calls = 0
         self.cost = Decimal(0)
+        self.broken: str | None = None  # the last failure that was not the agent's: network, API, Docker or our code
 
     def speak(self, thread: Thread) -> Message:
         """An agent that cannot say anything valid calls a human, in words that our code chose."""
@@ -63,10 +64,14 @@ class Team:
         task = {"agent": agent, "model": self._model, "thread": messages, "tool_calls": tool_calls, "seconds": seconds}
         try:
             came = take_turn(task, turn_dir, readable, writable, self._budget, self._account, self._egress)
-        except (BudgetExceeded, TurnFailed) as error:
+        except BudgetExceeded as error:
             return _call_human(agent, str(error))
+        except TurnFailed as error:
+            self.broken = str(error)
+            return _call_human(agent, self.broken)
         self.cost, self.calls, self.tool_calls = self.cost + came.cost, self.calls + came.calls, self.tool_calls + came.tool_calls
         if came.answer is None:
+            self.broken = came.gave_up if came.broken else None
             return _call_human(agent, came.gave_up)
         return self._checked(agent, came.answer)
 

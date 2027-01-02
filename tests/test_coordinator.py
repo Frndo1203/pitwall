@@ -122,6 +122,21 @@ def test_an_agent_that_says_nothing_valid_calls_a_human(thread: Thread, team, re
     assert state.end == "escalated" and reason in thread.messages[-1].open
 
 
+@pytest.mark.parametrize(
+    "result, broken",
+    [
+        ({"answer": None, "gave_up": "no answer from the API: APIConnectionError", "broken": True}, True),
+        (TurnFailed("the turn ended with code 1"), True),
+        ({"answer": None, "gave_up": "the model refused to go on"}, False),
+        ({"answer": DIAGNOSIS}, False),
+    ],
+)
+def test_a_failure_of_ours_is_told_apart_from_one_of_the_agent(thread: Thread, team, result, broken: bool) -> None:
+    people = team(result)
+    people.speak(thread)
+    assert bool(people.broken) == broken
+
+
 def test_without_money_or_tool_calls_nobody_speaks(thread: Thread, team) -> None:
     people = team()
     people.tool_calls = coordinator.TOOL_CALLS
