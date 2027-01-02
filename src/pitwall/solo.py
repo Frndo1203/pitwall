@@ -35,6 +35,7 @@ def solve_alone(
     """`work_dir` is new, and keeps what the agent saw and did. `account` is the name in the ledger: the incident, or the
     incident and the model when several solve the same one, because each has the limit for itself."""
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}").strip()
+    egress.check_running()  # before `work_dir` is used, so that a second try can have the same one
     code = work_dir / "code"
     check_out(repo, base, code)
     copy_bundle(bundle, work_dir / "evidence")

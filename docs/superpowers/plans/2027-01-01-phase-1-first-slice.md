@@ -407,6 +407,9 @@ Changed in Block 9: the plan had one container for the whole conversation, with 
 a container of its own, with only the folders that its agent may use. The fixer's has no evidence on its disk, so the
 separation does not depend on our tools alone. The agents still never get Docker.
 
+For Phase 3: the prompts say that Acme takes data "from two APIs, billing and CRM". Two templates of the catalog use a
+source `events`, which does not exist yet. Change the text when it is added.
+
 - [x] **Block 9, Investigator.** Tests: its tools cannot write; a quote that is not in the cited file is
   returned to it and not posted. Commit `feat: investigator agent`.
 - [ ] **Block 10, Fixer.** Tests: its tools cannot open the bundle; an edit outside the path list is

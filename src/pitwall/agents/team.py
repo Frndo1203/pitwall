@@ -74,7 +74,7 @@ def to_message(arguments: Any, agent: str, debt: Debt, count: int) -> Message:
     try:
         return parse(data | {"from": agent, "id": f"msg-{count + 1}"})
     except ValidationError as error:
-        raise ToolError("; ".join(e["msg"] for e in error.errors()[:5])) from None
+        raise ToolError("; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors()[:5])) from None
 
 
 def try_to_say(state: State, message: Message) -> None:

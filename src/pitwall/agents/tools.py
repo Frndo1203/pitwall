@@ -48,8 +48,8 @@ class EvidenceTools:
         for quote in quotes:
             try:
                 found = self._evidence.contains(quote.file, quote.quote)
-            except (OutsideBundle, FileNotFoundError) as error:
-                raise ToolError(str(error)) from None
+            except (ValueError, OSError) as error:
+                raise _unreadable(quote.file, error) from None
             if not found:
                 raise ToolError(f"`{quote.file}` does not contain this text: {quote.quote[:200]}")
 
@@ -59,8 +59,14 @@ class EvidenceTools:
     def _read(self, arguments: ReadFile) -> str:
         try:
             return part(self._evidence.lines(arguments.file), arguments)
-        except (OutsideBundle, FileNotFoundError) as error:
-            raise ToolError(str(error)) from None
+        except (ValueError, OSError) as error:
+            raise _unreadable(arguments.file, error) from None
+
+
+def _unreadable(file: str, error: Exception) -> ToolError:
+    """A model can write a name that no file can have. That is its mistake, and not a crash."""
+    known = isinstance(error, (OutsideBundle, FileNotFoundError)) and error.args and len(error.args) == 1
+    return ToolError(str(error) if known else f"`{file[:200]}` is not a file of the bundle")
 
 
 class CodeTools:
@@ -107,10 +113,13 @@ class CodeTools:
         return "done"
 
     def _file(self, name: str) -> Path:
-        path = (self._code / name).resolve()
-        if not path.is_relative_to(self._code) or not path.is_file():
-            raise ToolError(f"`{name}` is not a file of the code")
-        return path
+        try:
+            path = (self._code / name).resolve()
+            if path.is_relative_to(self._code) and path.is_file():
+                return path
+        except (ValueError, OSError):  # a name that no file can have
+            pass
+        raise ToolError(f"`{name[:200]}` is not a file of the code")
 
 
 def part(lines: list[str], arguments: ReadFile) -> str:

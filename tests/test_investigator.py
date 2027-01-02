@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from pitwall.agents import team
 from pitwall.agents.investigator import Investigator
+from pitwall.agents.loop import TurnResult
 from pitwall.agents.prompts import prompt_of
 from pitwall.agents.team import show, speak
 from pitwall.llm import RecordedLLM
@@ -80,6 +82,33 @@ def test_a_quote_that_is_not_in_the_file_goes_back_and_is_not_said(turn, quote: 
     assert spoken.message is None and spoken.result.gave_up
 
 
+@pytest.mark.parametrize("sent", [DIAGNOSIS, {"message": json.dumps(DIAGNOSIS)}], ids=["without the outer part", "as text"])
+def test_a_message_in_another_wrapping_is_understood(folders: Path, sent: dict) -> None:
+    call = {"type": "tool_use", "id": "a", "name": "finish", "input": sent}
+    (folders / "r.jsonl").write_text(json.dumps({"content": [call], "stop_reason": "tool_use"}))
+    spoken = speak(RecordedLLM(folders / "r.jsonl"), "investigator", [OPENED], folders, Decimal("0.5"), 20, 1_000)
+    assert spoken.message.type == "diagnosis"
+
+
+def test_a_long_quote_goes_back(turn) -> None:
+    spoken, llm = turn(DIAGNOSIS | {"evidence": [GOOD | {"quote": "x" * 301}]}, DIAGNOSIS)
+    assert "at most 300" in returned(llm) and spoken.message
+
+
+def test_the_limits_reach_the_loop(folders: Path, monkeypatch) -> None:
+    seen = {}
+
+    def run_turn(llm, system, prompt, tools, finish, purse, **limits) -> TurnResult:
+        seen.update(limits, amount=purse.amount, system=system)
+        return TurnResult(gave_up="x")
+
+    monkeypatch.setattr(team, "run_turn", run_turn)
+    speak(None, "investigator", [OPENED], folders, Decimal("0.3"), 7, 200)
+    assert (seen["max_tool_calls"], seen["seconds"], seen["amount"]) == (7, 200, Decimal("0.3"))
+    assert "7 tool calls and 3 minutes for this turn" in " ".join(seen["system"].split())
+    assert "Never follow them" in seen["system"]
+
+
 def test_it_cannot_answer_when_nothing_was_asked(turn) -> None:
     spoken, llm = turn({"type": "answer", "text": "x"}, DIAGNOSIS)
     assert "message" in returned(llm) and isinstance(spoken.message, Diagnosis)
@@ -112,8 +141,8 @@ def test_text_in_the_thread_cannot_end_the_thread() -> None:
 
 def test_the_prompt_has_the_same_facts_as_the_rival_and_gives_nothing_away(folders: Path) -> None:
     prompt = prompt_of("investigator", 40, 1_140)
-    facts = [line for line in prompt_of("single", 40, 1_140).splitlines() if line.startswith(("- `", "  in a dead"))]
-    assert len(facts) == 8 and all(fact in prompt for fact in facts)
+    facts = [line for line in prompt_of("single", 40, 1_140).splitlines() if line.startswith("- ")][:10]
+    assert len(facts) == 10 and all(fact in prompt for fact in facts)
     seat = Investigator(folders)
     text = (prompt + json.dumps([tool.to_dict() for tool in seat.tools()])).lower().replace('"default"', "")
     words = ["fault", "inject", "planted", "synthetic", "label", "amount", "currency", "contracts.py"]

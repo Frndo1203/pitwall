@@ -12,9 +12,11 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
+from pitwall.agent_container import TurnFailed
 from pitwall.budget import Budget
 from pitwall.coordinator import Team
-from pitwall.egress import Egress
+from pitwall.docker import DockerError
+from pitwall.egress import Egress, EgressError
 from pitwall.keychain import read_key
 from pitwall.messages import Diagnosis, parse
 from pitwall.thread import Thread
@@ -73,15 +75,19 @@ def run_once(field: str, number: int, run: Path, account: str) -> dict:
     text = f"The task `dbt_build` of the DAG `acme_daily` failed for {FAILURE_DAY}: the check `{CHECK}` failed."
     opened = {"type": "opened", "from": "opener", "text": text, "incident_id": label.incident_id, "task": "acme_daily.dbt_build"}
     thread.post(parse(opened | {"ds": str(FAILURE_DAY), "check": CHECK}))
-    team = Team(folder / "incident/bundle", folder / "lab/acme", run / "turns", budget, egress, args.model, block + account)
+    team = Team(folder / "incident/bundle", folder / "lab/acme", run / "turns", budget, egress, args.model, block + account, ("investigator",))
     started = time.monotonic()
-    said = thread.post(team.speak(thread))
+    try:
+        said = thread.post(team.speak(thread))
+    except (TurnFailed, DockerError, EgressError) as error:
+        print(field, number, "cut:", error, flush=True)
+        return {"broken": str(error)}
     diagnosis = said if isinstance(said, Diagnosis) else None
     marks = scoring.grade(label, diagnosis, None, False)
     row = {"field": field, "run": number, "L1": marks["L1"], "L2": marks["L2"], "right": marks["L1"] and marks["L2"]}
-    row |= {"confidently wrong": scoring.confidently_wrong(label, diagnosis), "answered": diagnosis is not None, "broken": team.broken}
+    row |= {"confidently wrong": scoring.confidently_wrong(label, diagnosis), "answered": diagnosis is not None}
     row |= {"cost": str(team.cost), "seconds": round(time.monotonic() - started), "calls": team.calls, "tool_calls": team.tool_calls}
-    print(field, number, "right" if row["right"] else "WRONG", row["cost"], f"{row['seconds']} s", team.broken or said.type, flush=True)
+    print(field, number, "right" if row["right"] else "WRONG", row["cost"], f"{row['seconds']} s", said.type, flush=True)
     return row | {"said": said.to_dict()}
 
 

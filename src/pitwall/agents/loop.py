@@ -21,6 +21,12 @@ FINISH = "finish"
 MAX_CUTS = 2  # replies that were too long. The model may think for all of it, which is no wrong answer
 LAST_CALL = f"This is your last reply: money or time is almost gone. Call `{FINISH}` now, with what you know."
 NO_ANSWER = "the model gave no valid answer, also after a second chance"
+REFUSED = "the model refused to go on"
+TOO_LONG = "the conversation is too long for one request"
+REPLIES_TOO_LONG = "the model's replies were too long"
+NO_TIME = "the time of the turn is over"
+NO_MONEY = "the next call could pass the limit of cost"
+REASONS = {NO_ANSWER, REFUSED, TOO_LONG, REPLIES_TOO_LONG, NO_TIME, NO_MONEY}
 
 
 class ToolError(Exception):
@@ -77,13 +83,13 @@ def run_turn(
 
     while True:
         if _size([system, definitions, messages]) > MAX_BODY:
-            return _give_up(result, purse, "the conversation is too long for one request")
+            return _give_up(result, purse, TOO_LONG)
         if clock() + CALL_SECONDS > end:  # before the container is stopped, so that the cost is still reported
-            return _give_up(result, purse, "the time of the turn is over")
+            return _give_up(result, purse, NO_TIME)
         try:
             reservation = purse.reserve(worst_of_next())
         except BudgetExceeded:
-            return _give_up(result, purse, "the next call could pass the limit of cost")
+            return _give_up(result, purse, NO_MONEY)
         try:
             reply = llm.complete(system, messages, definitions, MAX_TOKENS)
         except LLMError as error:
@@ -96,11 +102,11 @@ def run_turn(
         result.usage += reply.usage
 
         if reply.stop_reason == "refusal":
-            return _give_up(result, purse, "the model refused to go on")
+            return _give_up(result, purse, REFUSED)
         cut = reply.stop_reason == "max_tokens"
         cuts += cut
         if cuts > MAX_CUTS:
-            return _give_up(result, purse, "the model's replies were too long")
+            return _give_up(result, purse, REPLIES_TOO_LONG)
         if reply.stop_reason == "schema_enforcement_failed" or all(block["type"] == "thinking" for block in reply.content):
             # Nothing in it to answer to, so it stays out of the history.
             if not cut:

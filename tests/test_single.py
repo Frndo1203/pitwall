@@ -15,7 +15,7 @@ import pytest
 
 from pitwall import hire, solo
 from pitwall.agent_container import Turn, TurnFailed
-from pitwall.agents.loop import ToolError
+from pitwall.agents.loop import NO_ANSWER, ToolError
 from pitwall.agents.prompts import prompt_of
 from pitwall.agents.single import Answer, Workspace, solve
 from pitwall.agents.tools import EditFile, Nothing, ReadFile
@@ -76,12 +76,15 @@ def test_it_sees_the_code_and_what_it_may_edit(workspace: Workspace) -> None:
     assert "def find_error" in run(workspace, "read_code", ReadFile(file=CONTRACTS))
 
 
-@pytest.mark.parametrize("file", ["../evidence/warehouse/table_counts.json", "/etc/hosts", "dbt", "nothing.py"])
+@pytest.mark.parametrize("file", ["../evidence/warehouse/table_counts.json", "/etc/hosts", "dbt", "nothing.py", "a\0b", "x" * 5_000])
 def test_it_reads_nothing_outside_the_code(workspace: Workspace, file: str) -> None:
     with pytest.raises(ToolError, match="not a file of the code"):
         run(workspace, "read_code", ReadFile(file=file))
     with pytest.raises(ToolError):
         run(workspace, "read_evidence", ReadFile(file=f"../code/{CONTRACTS}"))
+    if not file.startswith("../evidence"):  # from the evidence, this one leads back into it
+        with pytest.raises(ToolError):
+            run(workspace, "read_evidence", ReadFile(file=file))
 
 
 @pytest.mark.parametrize(
@@ -149,9 +152,9 @@ def test_the_prompt_and_the_tools_give_nothing_away(workspace: Workspace) -> Non
     assert [word for word in words if word in text.lower()] == []
 
 
-def test_the_prompt_of_the_first_paid_run_stays_the_same() -> None:
-    """The runs of 2027-01-02 compare only with runs of this prompt. To change it is fine, but then say so in LEARNING.md."""
-    assert sha256(prompt_of("single", 40, 1_140).encode()).hexdigest()[:16] == "f71265750483f974"
+def test_the_prompt_does_not_change_by_accident() -> None:
+    """Runs compare only with runs of the same prompt. To change it is fine, but then say so in LEARNING.md."""
+    assert sha256(prompt_of("single", 40, 1_140).encode()).hexdigest()[:16] == "dff68a2102948b31"
 
 
 # The Mac's side
@@ -189,10 +192,10 @@ def test_a_link_in_the_edited_code_is_not_followed(repo: Path, code: Path, tmp_p
         read_plain_file(code / CONTRACTS)
 
 
-@pytest.mark.parametrize("said", [{}, {"cost": None}, {"cost": "-1"}, {"cost": "NaN"}, {"cost": "cheap"}])
-def test_a_cost_that_cannot_be_is_counted_as_all_of_it(said: dict) -> None:
+@pytest.mark.parametrize("said", ["-1", "NaN", "Infinity", "cheap", "", "0.51"])
+def test_a_cost_that_cannot_be_is_counted_as_all_of_it(said: str) -> None:
     assert cost_of(said, Decimal("0.50")) == Decimal("0.50")
-    assert cost_of({"cost": "0.12"}, Decimal("0.50")) == Decimal("0.12")
+    assert cost_of("0.12", Decimal("0.50")) == Decimal("0.12")
 
 
 # A whole turn, with a container that only pretends
@@ -232,8 +235,8 @@ def test_a_turn_becomes_a_diagnosis_and_a_patch(solve_with) -> None:
 
 
 def test_a_turn_without_an_answer(solve_with) -> None:
-    solved = solve_with({"answer": None, "gave_up": "why"})
-    assert (solved.patch, solved.gave_up) == (None, "why") and solve_with.budget.left("a") == Decimal("0.40")
+    solved = solve_with({"answer": None, "gave_up": NO_ANSWER})
+    assert (solved.patch, solved.gave_up) == (None, NO_ANSWER) and solve_with.budget.left("a") == Decimal("0.40")
 
 
 @pytest.mark.parametrize(
@@ -252,7 +255,7 @@ def test_what_comes_back_is_checked_again(solve_with, result: dict, options: dic
 
 
 def test_a_turn_that_says_nothing_keeps_the_money(solve_with) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(TurnFailed, match="no result"):
         solve_with(None)
     assert solve_with.budget.left("a") == 0
     with pytest.raises(BudgetExceeded, match="nothing is left"):

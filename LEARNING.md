@@ -45,3 +45,8 @@ What it does not say:
 Two details. Haiku first cited a code file as evidence, was told that it is not one of the evidence files, and
 corrected its answer. And its patch writes the converted row to the queue when another field is broken, while Sonnet's keeps the
 row as the source sent it. Both pass the gate, which does not look at that.
+
+**The prompt changed after this run**, before block 9. The facts about the pipeline moved to one file that every agent
+gets, so that the team and the single agent know the same. Two things are new: what the three repair actions do is now
+with those facts, and a day that only comes when its task runs again is no backfill. Quotes have a limit of 300
+characters. So the two runs above do not compare directly with later ones.

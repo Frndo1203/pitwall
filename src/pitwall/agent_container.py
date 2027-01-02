@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryFile
 from uuid import uuid4
 
-from pitwall.docker import LOCKED, docker, remove
+from pitwall.docker import LOCKED, DockerError, docker, remove
 from pitwall.egress import Egress
 
 IMAGE = "pitwall-agent"
@@ -21,6 +21,10 @@ STATE = "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}"
 
 class TurnFailed(RuntimeError):
     """The turn did not run to its end. Nothing of what it printed is in the error."""
+
+
+class NotStarted(TurnFailed):
+    """Nothing ran, so nothing was spent."""
 
 
 @dataclass(frozen=True)
@@ -53,7 +57,10 @@ def run_in_container(egress: Egress, command: list[str], readable: list[Path], w
     # The limit is inside the container too: if this process dies, a turn must not go on making paid calls.
     limited = ["timeout", "--kill-after=5", str(TURN_SECONDS), *command]
     try:
-        docker("create", *options, IMAGE, *limited)
+        try:
+            docker("create", *options, IMAGE, *limited)
+        except DockerError as error:
+            raise NotStarted(str(error)) from None
         with TemporaryFile() as output:
             try:
                 start = ["docker", "start", "--attach", name]
@@ -64,6 +71,8 @@ def run_in_container(egress: Egress, command: list[str], readable: list[Path], w
             text = output.read(MAX_OUTPUT).decode("utf-8", errors="replace")
         # Asked from Docker, because the client can die while the container goes on.
         status, code, out_of_memory = docker("inspect", "--format", STATE, name).split()
+        if status == "created":
+            raise NotStarted("Docker could not start the container")
         if status != "exited":
             raise TurnFailed(f"the container did not run to its end: it is `{status}`")
         if out_of_memory == "true":

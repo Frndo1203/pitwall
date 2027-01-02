@@ -1,7 +1,8 @@
 """The investigator reads what nobody has checked: logs, rows and error messages. So it changes nothing."""
 
+import json
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, Field, create_model, model_validator
 
@@ -23,7 +24,7 @@ class SayDiagnosis(Arguments):
     resolution_types: list[ResolutionType] = Field(min_length=1, description="everything the incident needs, and nothing else")
     evidence: list[Quote] = Field(min_length=1)
     human_step: HumanStep | None = Field(
-        None, description="what has to be done and where. Needed unless the incident needs a code_fix, config_fix or data_backfill"
+        None, description="what a person or a later run has to do, and where. Needed with human_action, and when nothing is repaired"
     )
 
     @model_validator(mode="after")
@@ -62,9 +63,22 @@ FIRST = SayDiagnosis | SayQuestion | SayCallHuman
 LATER = SayAnswer | SayDiagnosis | SayQuestion | SayCallHuman
 
 
+class _Say(Arguments):
+    @model_validator(mode="before")
+    @classmethod
+    def unwrap(cls, data: Any) -> Any:
+        """Small models often leave the outer `message` away, or send it as text. What they mean is clear."""
+        if isinstance(data, dict) and isinstance(data.get("message"), str):
+            try:
+                data = {"message": json.loads(data["message"])}
+            except ValueError:
+                pass
+        return {"message": data} if isinstance(data, dict) and "message" not in data and "type" in data else data
+
+
 def one_of(kinds: object) -> type[BaseModel]:
     """The arguments of `finish`: one message, of one of these types."""
-    return create_model("Say", __base__=Arguments, message=(Annotated[kinds, Field(discriminator="type")], ...))
+    return create_model("Say", __base__=_Say, message=(Annotated[kinds, Field(discriminator="type")], ...))
 
 
 class Investigator:

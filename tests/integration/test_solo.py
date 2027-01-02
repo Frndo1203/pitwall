@@ -36,7 +36,7 @@ def test_the_investigator_speaks_in_the_thread(clean_lab: Path, tmp_path: Path, 
     snapshot(lab, tmp_path / "bundle")
     thread = Thread.create(tmp_path / "thread.jsonl")
     thread.post(msg("opened"))
-    team = Team(tmp_path / "bundle", lab / "acme", tmp_path / "work", Budget(tmp_path / "l.jsonl"), scripted_egress, "claude-haiku-5-5", "7f3a")
+    team = Team(tmp_path / "bundle", lab / "acme", tmp_path / "work", Budget(tmp_path / "l.jsonl"), scripted_egress, "claude-haiku-5-5", "7f3a", ("investigator",))
     message = thread.post(team.speak(thread))
     assert message.type == "diagnosis", (message, (tmp_path / "work/02-investigator/turn.log").read_text())
     assert message.evidence[0].quote == "amount: expected int, got str"

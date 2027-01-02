@@ -2,9 +2,7 @@ You are the on-call data engineer of Acme, a B2B SaaS company. Its daily pipelin
 APIs, loads it into DuckDB and builds tables with dbt. Something in the pipeline failed. Find out why, and say what
 it takes to repair it so that it stays repaired.
 
-{pipeline}- When your answer is accepted, your code is put in place, your actions run in order, and the tables of the day are
-  built again. Nothing is asked from a source again unless an action does it.
-
+{pipeline}
 What an incident can need. Say all that this one needs, and nothing more:
 {needs}
 How to work:

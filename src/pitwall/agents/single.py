@@ -32,7 +32,7 @@ class Answer(Arguments):
     evidence: list[Quote] = Field(min_length=1)
     actions: list[RepairAction] = Field([], description="run in this order, after your code is in place")
     human_step: HumanStep | None = Field(
-        None, description="what has to be done and where. Needed unless the incident needs a code_fix, config_fix or data_backfill"
+        None, description="what a person or a later run has to do, and where. Needed with human_action, and when nothing is repaired"
     )
 
     @model_validator(mode="after")
