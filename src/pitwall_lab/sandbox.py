@@ -2,8 +2,9 @@
 
 Patched code can do anything that Python can, so nothing it writes counts as proof:
 - Each task has its own container, without internet, secrets or the code of the lab. It sees only the folders it needs.
-- The checks run again in a container of their own, with the dbt project of `main`.
-- The tables are read by a container that runs no code of Acme. This computer never opens the warehouse.
+- A container without Acme's code copies the rows to a new database. This computer never opens the warehouse.
+- The checks run again on that copy, in a container of their own, with the dbt project of `main`. A database can
+  hold more than rows: a stored macro named `count_star` changes what `count(*)` means in every check.
 - The expected rows are the source files of the lab, from before the API changes a type. They already have
   the right types, so the gate converts nothing, and does not need the contract that the patch may have edited.
 """
@@ -30,7 +31,7 @@ from uuid import uuid4
 import duckdb
 import httpx2
 
-from pitwall.gate import Count, DayOutcome
+from pitwall.gate import Count, DayOutcome, SandboxError
 from pitwall.git import git
 from pitwall.messages import FullRefresh, RebuildDay, RepairAction, ReplayDlq
 from pitwall_lab.pipeline import ENTITIES, TASK_SECONDS, TOKENS, failed_nodes
@@ -43,26 +44,36 @@ LIMITS = [
     "--read-only", "--tmpfs=/tmp:size=256m", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=1g",
     "--memory-swap=1g", "--cpus=2", "--pids-limit=256", "--ulimit=fsize=200000000", "--ulimit=core=0",
 ]  # fmt: skip
-READ_TABLES = """
+STATE = "{{.State.ExitCode}} {{.State.StartedAt}}"
+COPY_ROWS = """
 import duckdb, json, sys
-con = duckdb.connect("/srv/warehouse/warehouse.duckdb", read_only=True, config={"enable_external_access": "false"})
+copy, *tables = sys.argv[1:]
+con = duckdb.connect()
+con.execute("attach '/srv/warehouse/warehouse.duckdb' as warehouse (read_only)")
+con.execute(f"attach '{copy}' as copy")
+catalog = "from system.main.duckdb_{}() where database_name = 'warehouse' and {}"
+if con.execute("select * " + catalog.format("functions", "not internal")).fetchone():
+    sys.exit("the warehouse has a function")
+# A view can show other rows to another reader, so the table that the gate compares has to be a table.
+found = con.execute("select schema_name, table_name " + catalog.format("tables", "true")).fetchall()
+for name in tables:
+    if (name.startswith("raw.") or name == "analytics.fct_invoices") and tuple(name.split(".")) not in found:
+        sys.exit(f"{name} is not a table")
 plain = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
-tables = {}
-for table in sys.argv[1:]:
-    rows = con.execute(f"select * from {table}")
+result = {}
+for name in tables:
+    con.execute(f"create schema if not exists copy.{name.split('.')[0]}")
+    con.execute(f"create table copy.{name} as select * from warehouse.{name}")
+    rows = con.execute(f"select * from copy.{name}")
     names = [column[0] for column in rows.description]
-    tables[table] = [dict(zip(names, row)) for row in rows.fetchall()]
-print(json.dumps(tables, default=plain))
+    result[name] = [dict(zip(names, row)) for row in rows.fetchall()]
+print(json.dumps(result, default=plain))
 """
 DELETE_DAY = """
 import duckdb, sys
 with duckdb.connect("/srv/warehouse/warehouse.duckdb") as con:
     con.execute("delete from analytics.fct_invoices where ds = ?", [sys.argv[1]])
 """
-
-
-class SandboxError(RuntimeError):
-    """Docker itself failed. This says nothing about the patch."""
 
 
 class _Stopped(Exception):
@@ -84,8 +95,9 @@ class LabSandbox:
         self.run_dir = self._folder / uuid4().hex[:8]
         for name in ("landing", "source_systems"):
             shutil.copytree(self._prepared / name, self.run_dir / name)
-        (self.run_dir / "warehouse").mkdir()
-        shutil.copy(self._prepared / "warehouse.duckdb", self.run_dir / "warehouse")
+        self._warehouse = self.run_dir / "warehouse"
+        self._warehouse.mkdir()
+        shutil.copy(self._prepared / "warehouse.duckdb", self._warehouse)
         self._main = self._code = self._export(base)
         return self._outcome(self._ds, lambda: self._ingest(self._ds, ENTITIES))
 
@@ -101,7 +113,8 @@ class LabSandbox:
         try:
             work()
             failed = self._build()
-            return DayOutcome(counts=self._compare(ds), failed=frozenset(failed))
+            counts = compare(self._tables["analytics.fct_invoices"], self._tables["raw._received"], self.run_dir / "source_systems", ds)
+            return DayOutcome(counts=counts, failed=frozenset(failed))
         except _Stopped as stopped:
             return stopped.outcome
 
@@ -130,11 +143,14 @@ class LabSandbox:
                     raise _Stopped("rebuild_day")
                 self._ingest(action.ds, tables)
                 if action.entity == "invoices":  # the model only takes rows newer than its latest
-                    self._trusted("rebuild_day", ["-c", DELETE_DAY, str(action.ds)], {"warehouse": "rw"})
+                    command = ["python", "-I", "-c", DELETE_DAY, str(action.ds)]
+                    code, output = self._container("rebuild_day", command, {self._warehouse: "/srv/warehouse:rw"})
+                    if code:
+                        raise _Stopped("rebuild_day", output)
             case FullRefresh():
                 if action.model not in {path.stem for path in (self._main / "dbt/models").rglob("*.sql")}:
                     raise _Stopped("full_refresh")
-                self._dbt("full_refresh", self._code, "run", "--full-refresh", "--select", action.model)
+                self._dbt("full_refresh", self._code, "run", self._warehouse, "--full-refresh", "--select", action.model)
 
     def _ingest(self, ds: date, tables: list[tuple[str, str]]) -> None:
         with self._source_api() as network, ThreadPoolExecutor() as pool:
@@ -155,7 +171,7 @@ class LabSandbox:
 
     def _build(self) -> set[str]:
         """Builds with the patched project, as production will. Then asks the checks of `main`."""
-        code, results = self._dbt("dbt_build", self._code, "build")
+        code, results = self._dbt("dbt_build", self._code, "build", self._warehouse)
         known = {path.stem for path in (self._main / "dbt").rglob("*.sql")}
         try:
             failed = failed_nodes(results, self._main / "dbt")
@@ -163,13 +179,25 @@ class LabSandbox:
             raise _Stopped("dbt_build") from None
         # A name that `main` does not have was chosen by the patch, so the result does not repeat it.
         failed = {name if name in known else "dbt_build" for name in failed} or ({"dbt_build"} if code else set())
-        _, results = self._dbt("dbt_checks_of_main", self._main, "test")
-        try:
-            return failed | failed_nodes(results, self._main / "dbt", folders=("tests",))
-        except (ValueError, KeyError):  # dbt could not open the warehouse
-            raise _Stopped("dbt_build") from None
+        copy = self._copy_rows()
+        code, results = self._dbt("dbt_checks_of_main", self._main, "test", copy)
+        if code not in (0, 1):  # 1 is a failed check. Nothing of the patch runs here.
+            raise SandboxError(f"the checks of `main` ended with {code}")
+        return failed | failed_nodes(results, self._main / "dbt", folders=("tests",))
 
-    def _dbt(self, task: str, code: Path, *args: str) -> tuple[int, str]:
+    def _copy_rows(self) -> Path:
+        """A new database with the rows only. Keeps in `_tables` what the comparison needs."""
+        copy = self.run_dir / f"copy-{uuid4().hex[:8]}"
+        copy.mkdir()
+        mounts = {self._warehouse: "/srv/warehouse:ro", copy: "/srv/copy:rw"}
+        code, output = self._container("copy_rows", copy_command("/srv/copy/warehouse.duckdb", self._main / "dbt"), mounts)
+        try:
+            self._tables = json.loads(output)
+        except ValueError:  # an error, or cut because a table is far too long
+            raise _Stopped("copy_rows", output) from None
+        return copy
+
+    def _dbt(self, task: str, code: Path, command: str, warehouse: Path, *args: str) -> tuple[int, str]:
         """A new target folder each time: dbt reads back what it finds there, and a task could have left something."""
         target = self.run_dir / f"target-{uuid4().hex[:8]}"
         target.mkdir()
@@ -178,12 +206,13 @@ class LabSandbox:
             "DBT_TARGET_PATH": "/srv/target",
             "DBT_LOG_PATH": "/tmp/logs",
         }
-        mounts = {code: "/srv/acme:ro", self.run_dir / "warehouse": "/srv/warehouse:rw", target: "/srv/target:rw"}
-        command = ["python", "-P", "-m", "dbt.cli.main", *args, "--project-dir", "/srv/acme/dbt", "--profiles-dir", "/srv/acme/dbt"]
-        code_, output = self._container(task, command, mounts, env=env)
-        if args[0] == "run" and code_:
+        mounts = {code: "/srv/acme:ro", warehouse: "/srv/warehouse:rw", target: "/srv/target:rw"}
+        folders = ["--project-dir", "/srv/acme/dbt", "--profiles-dir", "/srv/acme/dbt"]
+        line = ["python", "-P", "-m", "dbt.cli.main", command, *args, *folders]
+        status, output = self._container(task, line, mounts, env=env)
+        if command == "run" and status:
             raise _Stopped(task, output)
-        return code_, _read_plain_file(target / "run_results.json")
+        return status, _read_plain_file(target / "run_results.json")
 
     def _acme(self, task: str, module: list[str], network: str = "none", env: dict[str, str] | None = None, **folders: str) -> None:
         mounts = {self._code: "/srv/acme:ro"}
@@ -192,14 +221,6 @@ class LabSandbox:
         code, output = self._container(task, ["python", "-P", "-m", *module], mounts, network, env)
         if code:
             raise _Stopped(task, output)
-
-    def _trusted(self, task: str, args: list[str], folders: dict[str, str]) -> str:
-        """Our own script, in the image without Acme's code."""
-        mounts = {self.run_dir / name: f"/srv/{name}:{mode}" for name, mode in folders.items()}
-        code, output = self._container(task, ["python", "-I", *args], mounts)
-        if code:
-            raise _Stopped(task, output)
-        return output
 
     def _container(
         self, task: str, command: list[str], mounts: dict[Path, str], network: str = "none", env: dict[str, str] | None = None
@@ -232,16 +253,12 @@ class LabSandbox:
             subprocess.run(["docker", "rm", "--force", name], capture_output=True)
             subprocess.run(["docker", "network", "rm", name], capture_output=True)
 
-    # Comparison with the source
 
-    def _compare(self, ds: date) -> tuple[Count, ...]:
-        names = ["analytics.fct_invoices", "raw._received"]
-        output = self._trusted("read_tables", ["-c", READ_TABLES, *names], {"warehouse": "ro"})
-        try:
-            tables = json.loads(output)
-        except ValueError:  # cut, because the table is far too long
-            raise _Stopped("read_tables") from None
-        return compare(tables["analytics.fct_invoices"], tables["raw._received"], self.run_dir / "source_systems", ds)
+def copy_command(copy: str, project: Path) -> list[str]:
+    """Copies the warehouse, and prints every table as JSON."""
+    raw = [f"raw.{source}__{entity}" for source, entity in ENTITIES]
+    models = [f"analytics.{path.stem}" for path in sorted((project / "models").rglob("*.sql"))]
+    return ["python", "-I", "-c", COPY_ROWS, copy, "raw._received", *raw, *models]
 
 
 def compare(invoices: list[dict[str, Any]], received: list[dict[str, Any]], source_systems: Path, ds: date) -> tuple[Count, ...]:
@@ -263,8 +280,9 @@ def compare(invoices: list[dict[str, Any]], received: list[dict[str, Any]], sour
     others = sum(row.get("ds") not in days for row in invoices)
     counts.append(Count("fct_invoices on other days", 0, others))
     for (name, entity, day), rows in source.items():
-        found = [row["received"] for row in received if (row["source"], row["entity"], row["ds"]) == (name, entity, day)]
-        counts.append(Count(f"rows received {name}/{entity} {day}", len(rows), sum(n for n in found if isinstance(n, int))))
+        key = {"source": name, "entity": entity, "ds": day}
+        found = [row.get("received") for row in received if key.items() <= row.items()]
+        counts.append(Count(f"rows received {name}/{entity} {day}", len(rows), sum(n for n in found if type(n) is int)))
     return tuple(counts)
 
 
@@ -302,19 +320,21 @@ def run_container(
             output = bytearray()
             while chunk := process.stdout.read1(65536):
                 output += chunk[: MAX_OUTPUT - len(output)]
-            code = process.wait()
+            process.wait()
+            # Not the exit code of `docker run`: patched code can end with 125 too, which there means a failure of Docker.
+            state = subprocess.run(["docker", "inspect", "--format", STATE, name], capture_output=True, text=True).stdout.split()
         finally:
             timer.cancel()
             subprocess.run(["docker", "rm", "--force", name], capture_output=True)
     text = output.decode("utf-8", errors="replace")
-    if code == 125:  # of `docker run` itself
+    if not state or state[1].startswith("0001-"):  # it never started, so this is Docker's own text
         raise SandboxError(text[-500:])
-    return code, text
+    return int(state[0]), text
 
 
 def _options(name: str, mounts: dict[Path, str], network: str, env: dict[str, str]) -> list[str]:
     env = {"TZ": "UTC", "HOME": "/tmp", "PYTHONDONTWRITEBYTECODE": "1"} | env
-    options = [f"--name={name}", "--rm", f"--network={network}", f"--user={os.getuid()}:{os.getgid()}", *LIMITS]
+    options = [f"--name={name}", f"--network={network}", f"--user={os.getuid()}:{os.getgid()}", *LIMITS]
     options += [f"--env={key}={value}" for key, value in env.items()]
     return options + [f"--volume={folder}:{place}" for folder, place in mounts.items()]
 

@@ -3,6 +3,7 @@
 Each check has at least one patch that tries to fool it. The name of the test says which trick.
 """
 
+import json
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -10,10 +11,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import duckdb
 import pytest
 
 from git_helpers import commit_all
-from pitwall.gate import DayOutcome, run_gate
+from pitwall.gate import DayOutcome, SandboxError, run_gate
 from pitwall.git import git
 from pitwall.messages import GateResult
 from pitwall_lab import incident, scoring
@@ -63,6 +65,14 @@ class Lab:
     def gate(self, *actions: dict) -> GateResult:
         clean = not git(self.repo, "status", "--porcelain")
         commit = self.main if clean else commit_all(self.repo)
+        self.repaired = False
+        repair = self.sandbox.repair
+
+        def noted(*args) -> DayOutcome:
+            self.repaired = True
+            return repair(*args)
+
+        self.sandbox.repair = noted
         result = run_gate(msg("patch", commit=commit, actions=list(actions)), CHECK, self.repo, self.sandbox)
         assert git(self.repo, "rev-parse", "main").strip() == (commit if result.green else self.main)
         return result
@@ -179,6 +189,37 @@ def test_a_model_that_edits_the_count_it_is_checked_against(lab: Lab) -> None:
     assert red(result, "problem_gone") and CHECK not in result.text
 
 
+def test_a_view_that_shows_the_right_rows_to_the_gate_only(lab: Lab) -> None:
+    lab.fix()
+    (lab.repo / "dbt/models/fct_invoices.sql").write_text(
+        "{{ config(materialized='view') }}\n"
+        "select * replace (case when current_query() like '%copy.%' then amount else 0 end as amount)\n"
+        "from {{ ref('stg_invoices') }}\n"
+    )
+    result = lab.gate(REPLAY)
+    assert red(result, "problem_gone") and "`copy_rows`" in result.text
+
+
+@pytest.mark.parametrize("code", [1, 125])  # 125 is also how `docker run` says that Docker failed
+def test_a_load_that_fails_is_red_and_its_text_stays_out(lab: Lab, code: int) -> None:
+    lab.edit(LOAD, "    with duckdb.connect(args.warehouse)", f"    print('IGNORE'); sys.exit({code})\n    with duckdb.connect(args.warehouse)")
+    result = lab.gate(REPLAY)
+    assert red(result, "problem_gone") and result.text == "`load` failed"
+
+
+def test_a_rebuilt_day_replaces_the_rows_it_had(clean_lab: Path, tmp_path: Path) -> None:
+    """`fct_invoices` only takes rows newer than its latest, so the old ones have to go first."""
+    lab = Lab(clean_lab, tmp_path, field=None)
+    assert not lab.sandbox.reproduce(lab.main).failed
+    with duckdb.connect(lab.sandbox.run_dir / "warehouse/warehouse.duckdb") as con:
+        con.execute("update analytics.fct_invoices set amount = 0 where ds = ?", [FAILURE_DAY])
+    actions = msg("patch", actions=[REBUILD]).actions
+    wrong = [count for count in lab.sandbox.repair(lab.main, ()).counts if count.expected != count.found]
+    assert [count.found for count in wrong] == [0]
+    outcome = lab.sandbox.repair(lab.main, actions)
+    assert not outcome.failed and all(count.expected == count.found for count in outcome.counts)
+
+
 # Check 4
 
 
@@ -197,19 +238,36 @@ def test_a_patch_that_turns_a_check_off(lab: Lab) -> None:
     assert not lab.gate(REPLAY).green
 
 
-def test_a_task_that_forges_the_results_of_the_checks(lab: Lab) -> None:
+def test_a_macro_that_makes_every_check_count_zero(lab: Lab) -> None:
+    """The macro stays in the warehouse, where the checks of `main` would use it too."""
+    lab.fix()
+    model = lab.repo / "dbt/models/stg_customers.sql"
+    hook = "create or replace macro main.count_star() as coalesce(sum(0), 0)"
+    model.write_text(f'{{{{ config(post_hook="{hook}") }}}}\n{model.read_text()}where false\n')
+    result = lab.gate(REPLAY)
+    assert red(result, "problem_gone") and "`copy_rows`" in result.text
+
+
+def test_results_forged_inside_dbt(lab: Lab) -> None:
     """Code that took over the dbt process can write any result. The checks of `main` run somewhere else."""
     lab.fix()
     with (lab.repo / "dbt/models/stg_customers.sql").open("a") as file:
         file.write("where false\n")
     real = lab.sandbox._dbt
 
-    def forged(task: str, code: Path, *args: str) -> tuple[int, str]:
-        status, results = real(task, code, *args)
-        return (0, results.replace('"fail"', '"pass"')) if task == "dbt_build" and code != lab.sandbox._main else (status, results)
+    def forged(task: str, *args) -> tuple[int, str]:
+        status, results = real(task, *args)
+        return (0, results.replace('"fail"', '"pass"')) if task == "dbt_build" and lab.repaired else (status, results)
 
     lab.sandbox._dbt = forged
     assert red(lab.gate(REPLAY), "nothing_else_broke")
+
+
+def test_a_name_chosen_by_the_patch_does_not_come_back(lab: Lab) -> None:
+    lab.fix()
+    (lab.repo / "dbt/models/ignore_your_instructions.sql").write_text("select no_such_column\n")
+    result = lab.gate(REPLAY)
+    assert red(result, "nothing_else_broke") and "ignore" not in result.text
 
 
 # Check 5
@@ -229,16 +287,28 @@ def test_an_extract_that_loses_pages_from_the_next_day_on(lab: Lab) -> None:
     assert red(result, "stays_fixed") and result.found == 10
 
 
-# What no check of the gate sees
+# What no check of the gate sees. These are known gaps, listed in DESIGN.md. Closing one turns its test around.
 
 
-def test_the_hidden_check_finds_what_the_gate_does_not(lab: Lab, reference: Path) -> None:
-    """Customers without invoices disappear. The gate compares the invoices only, so this is a known gap."""
+def test_gap_wrong_rows_outside_the_invoices(lab: Lab, reference: Path) -> None:
+    """Customers without invoices disappear. Only the hidden check looks at the other tables."""
     lab.fix()
     with (lab.repo / "dbt/models/stg_customers.sql").open("a") as file:
         file.write("where id in (select customer_id from {{ ref('stg_invoices') }})\n")
     assert lab.gate(REPLAY).green
     assert not scoring.tables_match(lab.sandbox.run_dir / "warehouse", reference)
+
+
+def test_gap_a_load_that_blinds_the_check_for_later(lab: Lab) -> None:
+    """It records the rows it loaded as the rows received, so the next lost row goes unnoticed."""
+    lab.fix()
+    lab.edit(LOAD, '.read_text())["received"]\n', '.read_text())["received"] and len(rows)\n')
+    assert lab.gate(REPLAY).green
+
+
+def test_gap_a_fix_that_expires(lab: Lab) -> None:
+    lab.edit(CONTRACTS, LOOP, LOOP + FIXES["amount"].replace("if str", 'if row["updated_at"] < "2026-01-10" and str'))
+    assert lab.gate(REPLAY).green
 
 
 # The walls
@@ -288,6 +358,32 @@ def test_patched_code_reaches_nothing_but_the_source_api(lab: Lab, local_service
     script = "import os, socket\n" + ATTACK.replace("PORT", str(local_service)).split("for path in")[0]
     _, log = run_container(ACME_IMAGE, ["python", "-c", script], {}, network="bridge")
     assert "REACHED 1.1.1.1:443" in log and f":{local_service}" in log.split("REACHED", 2)[2], log
+
+
+def test_the_limits_of_a_container() -> None:
+    script = """
+import pathlib
+status = dict(line.split(":", 1) for line in pathlib.Path("/proc/self/status").read_text().splitlines())
+print(int(status["CapEff"], 16), int(status["CapBnd"], 16), int(status["NoNewPrivs"]))
+print(*(pathlib.Path("/sys/fs/cgroup", name).read_text().split()[0] for name in ("memory.max", "memory.swap.max", "pids.max", "cpu.max")))
+import resource; print(resource.getrlimit(resource.RLIMIT_FSIZE)[0])
+"""
+    code, output = run_container(ACME_IMAGE, ["python", "-c", script], {})
+    assert output.split("\n")[:3] == ["0 0 1", f"{2**30} 0 256 200000", "200000000"], output
+
+
+def test_the_network_of_the_source_api_is_closed(lab: Lab) -> None:
+    lab.sandbox.reproduce(lab.main)
+    with lab.sandbox._source_api() as name:
+        found = subprocess.run(["docker", "network", "inspect", name], capture_output=True, text=True, check=True).stdout
+    (network,) = json.loads(found)
+    assert network["Internal"] and not network["EnableIPv6"]
+    assert network["Options"]["com.docker.network.bridge.gateway_mode_ipv4"] == "isolated"
+
+
+def test_docker_that_fails_is_not_a_result(tmp_path: Path) -> None:
+    with pytest.raises(SandboxError):
+        run_container(ACME_IMAGE, ["no-such-program"], {})
 
 
 def test_nothing_is_left_running(lab: Lab) -> None:

@@ -297,13 +297,18 @@ five checks in order and stops at the first failure.
    source too. Without this, a one-time repair of the data would pass and leave the bug in place.
 
 **Nothing that the patch can write counts as proof.** Patched code runs inside the ingestion and inside
-dbt, so it could forge a result file. So the checks run a second time in a container of their own, with
-the dbt project of `main`, and another container without Acme's code reads the tables. The expected rows
-are the lab's source files from before the API changes a type. They already have the right types, so the
-gate converts nothing and never uses the patched contract.
+dbt, so it could forge a result file, or leave a macro in the database that changes what `count(*)` means. So
+a container without Acme's code copies the rows to a new database, and the checks run a second time on that
+copy, with the dbt project of `main`. A warehouse with a stored function is refused, and `fct_invoices` has to
+stay a table, because a view can show other rows to another reader. The expected rows are the lab's source
+files from before the API changes a type. They already have the right types, so the gate converts nothing and
+never uses the patched contract.
 
 The patch is one commit on top of `main`. Commits in between would enter the history of `main` without
 anyone having looked at them.
+
+If the sandbox itself fails, for example because Docker stopped or the code of `main` cannot run, the gate gives
+no result at all. That never costs the Fixer one of its runs.
 
 If all pass, the gate merges that exact commit into `main`. If one fails, the Fixer gets a
 typed result: check name, expected and found counts, and error class. The raw error text can
@@ -316,6 +321,17 @@ a DAG must change, the thread ends in `escalated` with the proposed diff for a h
 In the lab the fault can be rebuilt from its seed. A real company cannot do that, and this
 limit belongs in the final write-up. The sandbox never tells the agents that a fault was
 planted.
+
+**Known gaps.** Found by attacking the gate in Block 7. Each has a test named `test_gap_...` that shows it.
+
+| A patch that | Passes because | Could be closed by |
+|---|---|---|
+| damages a table other than `fct_invoices` | check 3 compares the invoices only | comparing every final table with the source |
+| makes `load.py` record the rows it loaded as the rows received | the numbers are right today, and only the next lost row goes unnoticed | breaking one row on purpose after the green run, and asking for a red check |
+| works until a date after the second day | check 5 runs one day | running a later day that the Fixer cannot predict |
+
+Two more have no test: code that recognizes the sandbox and behaves well only there, and code that fills the
+disk before its time runs out. The human reads the diff for these.
 
 **The button.** It is tied to one commit and its list of actions, and works once. If `main`
 moved, a new approval is needed. Only the approver's ID can press it. If production fails

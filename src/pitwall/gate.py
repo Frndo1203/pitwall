@@ -33,6 +33,10 @@ class DayOutcome:
     error_class: str | None = None
 
 
+class SandboxError(RuntimeError):
+    """The sandbox itself failed. This says nothing about the patch, so it is never a result of the gate."""
+
+
 class Sandbox(Protocol):
     """The same incident, built again. The three steps run in this order, each on what the last one left."""
 
@@ -56,9 +60,10 @@ def run_gate(patch: Patch, check: str, repo: Path, sandbox: Sandbox) -> GateResu
         return _red("patch_allowed", "; ".join(problems[:5]))
 
     before = sandbox.reproduce(base)
+    if before.stopped:
+        raise SandboxError(f"`{before.stopped}` failed with the code of `main`")
     if check not in before.failed:
-        found = f"`{before.stopped}` failed before it" if before.stopped else "it passes"
-        return _red("problem_reproduces", f"`{check}` should fail without the patch, but {found}", before)
+        return _red("problem_reproduces", f"`{check}` does not fail without the patch", before)
 
     after = sandbox.repair(commit, patch.actions)
     if after.stopped:

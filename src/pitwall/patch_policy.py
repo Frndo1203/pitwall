@@ -1,11 +1,17 @@
 """Check 1 of the gate: which changes the Fixer may make at all. Reads git only, and runs nothing."""
 
+import re
+import subprocess
+import unicodedata
 from pathlib import Path
 
 from pitwall.git import git, git_bytes
 
 EDITABLE = {f"ingestion/acme_ingestion/{name}.py" for name in ("extract", "contracts", "load")}
+# Small letters only: for the disk of a Mac, `Extra.sql` and `extra.sql` are one file, and the gate would test just one.
+MODEL = re.compile(r"dbt/models/(?:[a-z0-9_]+/)*[a-z0-9_]+\.sql")
 MAX_CHANGED_LINES = 80
+MAX_LINE = 300  # characters, so that a line is something a person can read
 PLAIN_FILE = "100644"
 DELETED = "000000"
 
@@ -14,6 +20,10 @@ def check_patch(repo: Path, base: str, commit: str) -> list[str]:
     """What is wrong with the patch. `base` and `commit` are full hashes."""
     if commit == base:
         return []  # no change of code: the repair is only actions
+    try:
+        git(repo, "fsck", "--strict", "--no-dangling", "--no-progress", commit)
+    except subprocess.CalledProcessError:
+        return ["git finds an error in the commit"]  # for example, a folder with the same name twice
     problems = []
     # Commits in between would reach `main` too, and nobody would have looked at them.
     if git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:] != [base]:
@@ -23,12 +33,13 @@ def check_patch(repo: Path, base: str, commit: str) -> list[str]:
     parts = git(repo, *diff, "--raw", "--no-abbrev", base, commit).split("\0")[:-1]
     for change, path in zip(parts[::2], parts[1::2], strict=True):
         _, mode, _, blob, _ = change.split()
+        shown = repr(path[:100])
         if not is_editable(path):
-            problems.append(f"{path}: not on the list of editable files")
+            problems.append(f"{shown}: not on the list of editable files")
         elif mode not in (PLAIN_FILE, DELETED):
-            problems.append(f"{path}: must be a plain file")
-        elif mode == PLAIN_FILE and _hides_lines(repo, blob):
-            problems.append(f"{path}: has characters that hide lines, or is not text")
+            problems.append(f"{shown}: must be a plain file")
+        elif mode == PLAIN_FILE and not _is_readable(repo, blob):
+            problems.append(f"{shown}: has very long lines or hidden characters, or is not text")
 
     numbers = git(repo, *diff, "--numstat", base, commit).split("\0")[:-1]
     # `-` is a file that is not text, which is already refused above.
@@ -39,13 +50,16 @@ def check_patch(repo: Path, base: str, commit: str) -> list[str]:
 
 
 def is_editable(path: str) -> bool:
-    return path in EDITABLE or (path.startswith("dbt/models/") and path.endswith(".sql"))
+    return path in EDITABLE or MODEL.fullmatch(path) is not None
 
 
-def _hides_lines(repo: Path, blob: str) -> bool:
-    """Git ends a line at \\n only. Python also ends one at \\r or \\f, so one line for git could be a whole program."""
+def _is_readable(repo: Path, blob: str) -> bool:
+    """A person must be able to read the patch. Git ends a line at \\n only, and Python also at \\r or \\f,
+    so one line for git could be a whole program."""
     try:
         text = git_bytes(repo, "cat-file", "blob", blob).decode("utf-8")
     except UnicodeDecodeError:
-        return True
-    return "\0" in text or len(text.splitlines()) != len(text.removesuffix("\n").split("\n")) * bool(text)
+        return False
+    lines = text.removesuffix("\n").split("\n") if text else []
+    hidden = any(unicodedata.category(char) in ("Cc", "Cf") and char not in "\n\t" for char in text)
+    return not hidden and lines == text.splitlines() and all(len(line) <= MAX_LINE for line in lines)

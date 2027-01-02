@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from git_helpers import commit_all
-from pitwall.gate import Count, DayOutcome, merge, run_gate
+from pitwall.gate import Count, DayOutcome, SandboxError, merge, run_gate
 from pitwall.git import git
 from pitwall_lab.incident import start_history
 from pitwall_lab.pipeline import ACME, LEFTOVERS
@@ -68,12 +68,12 @@ def test_green_merges_this_exact_commit(repo: Path, good: str) -> None:
     "outcomes, check, numbers",
     [
         ([GREEN], "problem_reproduces", (None, None)),
-        ([DayOutcome(stopped="load")], "problem_reproduces", (None, None)),
         ([BROKEN, BROKEN], "problem_gone", (41, 0)),
         ([BROKEN, DayOutcome(stopped="load", error_class="KeyError")], "problem_gone", (None, None)),
         ([BROKEN, DayOutcome(counts=(FULL, SHORT))], "problem_gone", (41, 10)),
         ([BROKEN, DayOutcome(counts=(FULL,), failed=frozenset({"stg_accounts"}))], "nothing_else_broke", (None, None)),
         ([BROKEN, GREEN, BROKEN], "stays_fixed", (41, 0)),
+        ([BROKEN, GREEN, DayOutcome(counts=(FULL,), failed=frozenset({"stg_accounts"}))], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(stopped="load")], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(counts=(SHORT,))], "stays_fixed", (41, 10)),
     ],
@@ -95,6 +95,11 @@ def test_the_fixer_gets_the_error_class(repo: Path, good: str) -> None:
 def test_a_sandbox_that_compared_nothing_is_an_error_not_a_green(repo: Path, good: str) -> None:
     with pytest.raises(ValueError, match="compared nothing"):
         run_gate(msg("patch", commit=good), CHECK, repo, FakeSandbox(BROKEN, DayOutcome()))
+
+
+def test_main_that_cannot_run_is_not_the_fault_of_the_patch(repo: Path, good: str) -> None:
+    with pytest.raises(SandboxError, match="load"):
+        run_gate(msg("patch", commit=good), CHECK, repo, FakeSandbox(DayOutcome(stopped="load")))
 
 
 def test_a_patch_that_deletes_the_check_never_reaches_the_sandbox(repo: Path) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pitwall_lab.incident import FAILURE_DAY, run_clean_days
 from pitwall_lab.pipeline import ACME, run_day
-from pitwall_lab.sandbox import ACME_IMAGE, READ_TABLES, run_container
+from pitwall_lab.sandbox import ACME_IMAGE, copy_command, run_container
 
 
 def run_reference(seed: int, work_dir: Path) -> None:
@@ -23,10 +23,10 @@ def tables_match(work_dir: Path, reference_dir: Path) -> bool:
     return _final_tables(work_dir) == _final_tables(reference_dir)
 
 
-def _final_tables(folder: Path) -> dict[str, Counter[str]] | None:
-    tables = [f"analytics.{path.stem}" for path in sorted((ACME / "dbt/models").rglob("*.sql"))]
-    command = ["python", "-I", "-c", READ_TABLES, *tables]
+def _final_tables(folder: Path) -> dict[str, Counter[str]]:
+    command = copy_command("/tmp/copy.duckdb", ACME / "dbt")
     code, output = run_container(ACME_IMAGE, command, {folder.resolve(): "/srv/warehouse:ro"})
     if code:
         raise RuntimeError(f"cannot read the tables of {folder}: {output[-300:]}")
-    return {name: Counter(json.dumps(row, sort_keys=True) for row in rows) for name, rows in json.loads(output).items()}
+    tables = {name: rows for name, rows in json.loads(output).items() if name.startswith("analytics.")}
+    return {name: Counter(json.dumps(row, sort_keys=True) for row in rows) for name, rows in tables.items()}

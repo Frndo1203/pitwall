@@ -69,6 +69,7 @@ def test_a_received_count_that_is_low_or_missing_counts(source: Path) -> None:
     low = [row | {"received": 1} if row["entity"] == "customers" else row for row in RECEIVED]
     assert wrong(source, received=low) == [Count(f"rows received billing/customers {DAY}", 2, 1)]
     assert len(wrong(source, received=[])) == 6
+    assert len(wrong(source, received=[{"renamed": 1}])) == 6
 
 
 def test_a_link_left_by_the_patch_is_not_followed(tmp_path: Path) -> None:
