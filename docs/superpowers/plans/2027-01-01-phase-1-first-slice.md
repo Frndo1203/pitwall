@@ -368,7 +368,9 @@ than what they leave.
 - [ ] **Step 1:** Write failing tests: a call that could pass either cap is not sent; the ledger survives a
   restart; an unsettled reservation counts as spent; a call without a known price is refused; a
   malformed reply is returned to the model once, then ends as `escalated`; the 41st tool call is refused; the
-  key never appears in an error, a log or a recording.
+  key never appears in an error, a log or a recording; no request has a tool that runs on Anthropic's servers
+  (web search, web fetch, code execution, MCP connector) unless the settings of the run name it, and the default is
+  none.
 - [ ] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
 - [ ] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
 - [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
@@ -434,10 +436,21 @@ at any time).
 **Files:** Modify `LEARNING.md`, `DESIGN.md` (limits), `README.md` (status)
 
 - [ ] **Step 1:** Run the 3 dev incidents from the Airflow failure to the deploy, for the team and for the
-  single agent. Print the worst-case cost first.
+  single agent. Print the worst-case cost first. Then the team again on the same 3, with web search: a pilot, up
+  to US$ 1.50 more, with the same US$ 0.50 per incident.
 - [ ] **Step 2:** Report L1, L2, L3, confidently wrong, cost, time and messages per incident, and what
   failed. Three incidents are an example, not a rate: say so. Do not run held-out incidents.
+  For the pilot, also report the number of searches. Expect little from it: the 3 incidents are one fault, a
+  field that changed its type, and the official docs say nothing about Acme's contract. No difference here would
+  not mean that search is useless for the dbt and BigQuery errors of Phase 3.
 - [ ] **Step 3:** Recalibrate the limits with the author and write the Phase 1 entry.
 - [ ] **Step 4:** Commit `docs: Phase 1 results`.
+
+Rules of the search pilot:
+- Only the Investigator and the Reviewer search. A page is text from outside, and the Fixer never reads that.
+- `allowed_domains` has the official docs of dbt, Airflow, DuckDB and BigQuery. Never GitHub: this repo is public
+  and holds the code that plants the faults.
+- `max_uses` is set, and the budget reserves the price of each search and the tokens of its results before the
+  call. Check the current price first.
 
 *Phase exit:* the criteria in `DESIGN.md`, Phase 1.
