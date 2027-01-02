@@ -384,7 +384,7 @@ Found in the review of Block 7B, for this block:
   (web search, web fetch, code execution, MCP connector) unless the settings of the run name it, and the default is
   none.
 - [x] **Step 2:** Implement, with recorded replies only. `uv run pytest -q` passes at zero cost.
-- [ ] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
+- [x] **Step 3:** Run one dev incident live, through Squid. Record tokens, cost and result in `LEARNING.md`.
 - [ ] **Step 4:** Commit `feat: cost caps and single-agent loop`.
 
 ### Blocks 9 to 11: The three agents

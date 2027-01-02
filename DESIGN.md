@@ -616,6 +616,11 @@ Secondary numbers:
 - patches that passed the gate but failed the hidden check
 - objections that turned a wrong answer right, and objections that did the opposite
 
+**The prompt can favor a fault.** The first prompt of the single agent explains the dead-letter queue, says that new
+code does not repair old data, and warns against inventing a value. All of it is true for the whole pipeline, but it fits
+`schema_mismatch_dlq` best. So a success on that fault may come from the prompt. Phase 3 checks, with the other faults,
+that it does not favor this one. All arms get the same facts about the pipeline.
+
 **Held-out sets** stay split in two: *variation* (known fault, new parameters) and
 *composition* (combinations never seen in development). The test split is frozen, versioned
 and run at most once per phase. Today it has 9 incidents, too few for a rate. Phase 3 must
