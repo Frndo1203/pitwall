@@ -12,7 +12,7 @@ The headline number is how many held-out incidents get resolved end to end, next
 
 ## Status
 
-Redesign approved on 2027-01-01, Phase 1 in progress. The fault catalog, the chat thread, the mock source API, Acme's pipeline (ingestion, DuckDB, dbt), the first planted fault and its frozen evidence exist. The gate and the agents don't yet.
+Redesign approved on 2027-01-01, Phase 1 in progress. The fault catalog, the chat thread, the mock source API, Acme's pipeline (ingestion, DuckDB, dbt), the first planted fault, its frozen evidence and the gate exist. The agents don't yet.
 
 - [DESIGN.md](DESIGN.md) for the design, an example thread, phases and metrics
 - [LEARNING.md](LEARNING.md) for what I'm learning per phase, including what didn't work
@@ -27,3 +27,5 @@ The git hooks refuse a commit or a push that carries a secret. They need [gitlea
 git config --unset core.hooksPath; cp .githooks/* "$(git rev-parse --git-common-dir)/hooks/"
 uv run pytest -q
 ```
+
+The tests in `tests/integration` run the gate in containers, so Docker must be running. Leave them out with `-m "not integration"`.

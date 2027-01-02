@@ -629,6 +629,12 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+acme = [
+    { name = "dbt-core" },
+    { name = "dbt-duckdb" },
+    { name = "duckdb" },
+    { name = "httpx2" },
+]
 dev = [
     { name = "dbt-core" },
     { name = "dbt-duckdb" },
@@ -636,6 +642,10 @@ dev = [
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "pytest" },
+    { name = "uvicorn" },
+]
+source-api = [
+    { name = "fastapi" },
     { name = "uvicorn" },
 ]
 
@@ -646,6 +656,12 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+acme = [
+    { name = "dbt-core", specifier = "==1.12.8" },
+    { name = "dbt-duckdb", specifier = "==1.12.0" },
+    { name = "duckdb", specifier = "==2.0.1" },
+    { name = "httpx2", specifier = "==2.18.4" },
+]
 dev = [
     { name = "dbt-core", specifier = "==1.12.8" },
     { name = "dbt-duckdb", specifier = "==1.12.0" },
@@ -653,6 +669,10 @@ dev = [
     { name = "fastapi", specifier = "==0.170.9" },
     { name = "httpx2", specifier = "==2.18.4" },
     { name = "pytest", specifier = "==9.1.1" },
+    { name = "uvicorn", specifier = "==0.58.0" },
+]
+source-api = [
+    { name = "fastapi", specifier = "==0.170.9" },
     { name = "uvicorn", specifier = "==0.58.0" },
 ]
 

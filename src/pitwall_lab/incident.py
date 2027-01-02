@@ -1,12 +1,11 @@
 """Creates an incident: clean days first, then the day that a planted fault breaks."""
 
-import os
-import subprocess
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from pitwall.git import git
 from pitwall_lab.injector import TEMPLATES
 from pitwall_lab.pipeline import create_lab, run_day
 
@@ -78,15 +77,6 @@ def start_history(folder: Path) -> None:
         ["commit", "--quiet", "--message", "Daily pipeline"],
     ):
         git(folder, *args, env=env)
-
-
-def git(folder: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    """Without the settings, hooks or variables of this computer, which could point to another repository."""
-    clean_env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
-    done = subprocess.run(
-        ["git", *args], cwd=folder, env=clean_env | (env or {}), stdout=subprocess.PIPE, text=True, check=True
-    )
-    return done.stdout
 
 
 def _names(failed: set[str]) -> str:

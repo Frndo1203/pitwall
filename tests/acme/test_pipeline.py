@@ -157,7 +157,21 @@ def test_a_broken_model_is_reported(lab: Path, broken: str, failed: str) -> None
 def test_a_check_that_did_not_run_is_a_failure(lab: Path) -> None:
     """Without the model, dbt drops the check that reads it and still exits 0."""
     (lab / "acme/dbt/models/fct_invoices.sql").unlink()
-    assert build(lab, WEEK[-1]) == CHECK | {"fct_invoices"}
+    assert build(lab, WEEK[-1]) == CHECK | {"fct_invoices", "assert_invoices_unique", "assert_invoices_have_customer"}
+
+
+@pytest.mark.parametrize(
+    "change, failed",
+    [
+        ("insert into raw.billing__invoices select * from raw.billing__invoices where id = 'inv_000001'", "assert_invoices_unique"),
+        ("delete from raw.billing__customers where id = 'cus_00001'", "assert_invoices_have_customer"),
+        ("delete from raw.crm__accounts where id = 'acc_00001'", "assert_customers_have_account"),
+    ],
+)
+def test_the_other_checks_bite(lab: Path, change: str, failed: str) -> None:
+    sql(lab, change)
+    sql(lab, "drop table analytics.fct_invoices")  # an incremental table hides a change in an old day
+    assert failed in build(lab, WEEK[-1])
 
 
 @pytest.mark.parametrize("change", ["warn", "delete"])
@@ -173,8 +187,8 @@ def test_a_weaker_check_is_a_failure(lab: Path, change: str) -> None:
 
 def test_dbt_that_stops_after_it_wrote_results_is_a_failure(lab: Path, monkeypatch) -> None:
     def run(work_dir: Path, ds: date, task: str, *_) -> set[str]:
-        nodes = [f"model.acme.{name}" for name in ("stg_accounts", "stg_customers", "stg_invoices", "fct_invoices")]
-        results = [{"unique_id": node, "status": "success"} for node in [*nodes, "test.acme.assert_invoices_complete"]]
+        names = [path.stem for folder in ("models", "tests") for path in (pipeline.ACME / "dbt" / folder).glob("*.sql")]
+        results = [{"unique_id": f"node.acme.{name}", "status": "success"} for name in names]
         (work_dir / "dbt_target/run_results.json").write_text(json.dumps({"results": results}))
         return {task}
 

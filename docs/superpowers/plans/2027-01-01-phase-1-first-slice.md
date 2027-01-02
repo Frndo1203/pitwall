@@ -33,8 +33,8 @@ Docker and Airflow 3 as their blocks need them.
 - People see the agents by the display names in `DESIGN.md`, "The agents". Code and messages keep the ids. The
   block that posts to Slack (Phase 2) reads the names from one map.
 - Code, docs and commits in English. No Co-Authored-By trailer.
-- The author approved the push, pull request and merge of Blocks 1 to 6, each with the secret checks clean and
-  CI green. Stop before Block 7: the author decides on the gate checks and the path list first. Never use
+- The author approved the push, pull request and merge of Blocks 1 to 7, each with the secret checks clean and
+  CI green. Stop before Block 7A. Never use
   `git push --mirror`.
 - Each block fits one hour of author review, and ends with a walkthrough in Portuguese and one
   check-your-understanding question. Split a block that outgrows this.
@@ -236,17 +236,16 @@ it. The first template whose label points to it adds it.
 
 ### Block 7: The gate
 
-Docker Desktop must be running. Show the author the five checks and the path list again before
-writing.
+Docker Desktop must be running. Approved by the author on 2027-01-01: the five checks, the path list with 80
+lines, the comparison of the rows and values of `fct_invoices` with the source files in check 3, and three simple
+dbt checks, so that check 4 has something to run.
 
 A patched `extract.py` can wrap the HTTP client so that it stops at page 1. Then the received count and the
 count kept by the mock API agree, with rows lost. So check 3 compares the received count with the rows in the
-rebuilt source files. Show the author this change together with the five checks.
+rebuilt source files.
 
-To decide with the author: `load.py` is on the path list too, and it writes `raw._received`. A patch there can
-lower that number, and `assert_invoices_complete` passes with rows lost. Proposal: check 3 also compares the rows
-of `fct_invoices` with the source files. And `assert_invoices_complete` is the only dbt check so far, so check 4
-("every other check passes") has nothing to run until there are more.
+`load.py` is on the path list too, and it writes `raw._received`. A patch there can lower that number, and
+`assert_invoices_complete` passes with rows lost. So check 3 also compares `fct_invoices` with the source files.
 
 Found in the review of Block 4, for this block:
 - Compare the values of `fct_invoices` with the source files too, not only the number of rows.
@@ -267,20 +266,21 @@ Found in the review of Block 4, for this block:
 - Consumes: `Patch`, `GateResult`, `prepare`, `run_day`.
 - Produces:
   - `check_patch(repo: Path, base: str, commit: str) -> list[str]` (violations)
-  - `run_gate(patch: Patch, repo: Path, sandbox: Sandbox) -> GateResult`, with the protocol
-    `Sandbox.run(commit: str | None, actions, day: Literal["failure", "next"]) -> SandboxResult`. The lab
+  - `run_gate(patch: Patch, check: str, repo: Path, sandbox: Sandbox) -> GateResult`. `check` comes from the
+    `opened` message. The protocol `Sandbox` has one method per step, because each works on what the last one
+    left: `reproduce(base)`, `repair(commit, actions)` and `next_day()`, each returning a `DayOutcome`. The lab
     implements it, so `pitwall` never imports the lab.
   - `scoring.tables_match(work_dir, reference_dir) -> bool`, the hidden check
 
-- [ ] **Step 1:** Write failing tests for the policy: a contract edit passes; edits to a dbt test, a YAML
+- [x] **Step 1:** Write failing tests for the policy: a contract edit passes; edits to a dbt test, a YAML
   file, `http_client.py`, a DAG or a symlink are refused; 81 changed lines are refused.
-- [ ] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
+- [x] **Step 2:** Write failing integration tests: the good patch with its replay merges; the good patch
   without a replay is red; a replay without the patch is red; a patch that deletes the test never
   reaches the sandbox; a patch that stops at page 1 is red, although the received and served counts agree;
   patched code cannot open a connection to the internet.
-- [ ] **Step 3:** Implement. The container has no network except the mock API (a Docker network with
+- [x] **Step 3:** Implement. The container has no network except the mock API (a Docker network with
   `internal` and `gateway_mode_ipv4=isolated`), no secrets, a non-root user, and memory and time limits. Merge only if `main` has not moved.
-- [ ] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
+- [x] **Step 4:** `uv run pytest -q -m "integration or not integration"` passes. Commit
   `feat: gate that merges only after a green re-run`.
 
 ### Block 7A: Closed networks and Squid
