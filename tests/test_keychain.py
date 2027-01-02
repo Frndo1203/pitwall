@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from pitwall import cli, docker, keychain
+from pitwall.docker import DockerError
 from pitwall.egress import Egress, EgressError
 from pitwall.keychain import ACCOUNT, KeyMissing, read_key
 
@@ -81,10 +82,21 @@ def test_the_command_starts_and_stops(monkeypatch, capsys) -> None:
     assert done == [keychain.read_key, "pitwall-egress"]
 
 
-def test_the_command_reports_a_missing_key(monkeypatch, capsys) -> None:
-    def start(read) -> None:
-        raise EgressError("the key is missing or is not a key")
+def test_the_command_reports_what_went_wrong(monkeypatch, capsys) -> None:
+    for error in (KeyMissing("no key"), EgressError("not a key"), DockerError("no Docker")):
 
-    monkeypatch.setattr(Egress, "start", start)
-    assert cli.main(["egress", "start"]) == 1
-    assert capsys.readouterr().err == "pitwall: the key is missing or is not a key\n"
+        def start(read, error: Exception = error) -> None:
+            raise error
+
+        monkeypatch.setattr(Egress, "start", start)
+        assert cli.main(["egress", "start"]) == 1
+        assert capsys.readouterr().err == f"pitwall: {error}\n"
+
+
+def test_an_error_of_docker_never_quotes_the_key(security, tmp_path: Path) -> None:
+    (tmp_path / "docker").write_text("#!/bin/sh\necho it failed >&2\nexit 1\n")
+    (tmp_path / "docker").chmod(0o755)
+    security("exit 0")  # puts our folder first in the path
+    with pytest.raises(DockerError) as error:
+        docker.docker("exec", "x", stdin=FAKE)
+    assert str(error.value) == "docker exec: it failed"

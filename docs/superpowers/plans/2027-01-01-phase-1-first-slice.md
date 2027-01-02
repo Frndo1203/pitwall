@@ -331,7 +331,8 @@ author.
 - Produces:
   - `read_key(service: str = "pitwall-anthropic") -> str`, which calls `security find-generic-password`.
     Raises `KeyMissing`, without quoting any output of the command.
-  - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> int`
+  - `run_in_container(egress: Egress, command: list[str], readable: list[Path], writable: list[Path]) -> Turn`, with
+    `exit_code` and the raw `output`
 
 - [x] **Step 1:** Write failing tests: a missing key gives a clear error; the key never appears in an error, an
   argument or an environment variable. They use a separate Keychain entry with a fake key and delete it.
@@ -352,6 +353,14 @@ The workspace used only by Pitwall exists, with its own key in the Keychain and 
 Before the first call, check in the Console that the month's credit is active, and how much is left. The
 credit belongs to the whole account, so if other uses spend from it, the `per_month` cap below must be lower
 than what they leave.
+
+Found in the review of Block 7B, for this block:
+- The SDK retries twice by default, and each try can cost. Use `max_retries=0`, or reserve each try.
+- The SDK waits 600 seconds for a reply, as long as a whole turn. Give it less.
+- Squid refuses `count_tokens`, so `reserve` needs its own upper estimate of the input.
+- Squid refuses a body over 400 KB. Limit the history, and turn 403 and 413 into clear messages.
+- The budget ledger stays on the Mac. In a folder that the container can write, an agent could raise its own cap.
+- `run_in_container` has no way yet to pass the model and the provider.
 
 **Files:** Create `src/pitwall/{llm,budget}.py`, `src/pitwall/agents/{__init__,loop,single}.py`,
 `tests/test_budget.py`, `tests/test_loop.py`, `tests/recordings/`

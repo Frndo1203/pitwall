@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from pitwall.agent_container import TurnFailed
 from pitwall.docker import DockerError
 from pitwall.egress import Egress, EgressError
 from pitwall.keychain import KeyMissing, read_key
@@ -39,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
             switch_egress(args.action)
         else:
             show(args.incident_id)
-    except (ValueError, OSError, yaml.YAMLError, KeyMissing, EgressError, DockerError) as error:
+    except (ValueError, OSError, yaml.YAMLError, KeyMissing, EgressError, DockerError, TurnFailed) as error:
         print(f"pitwall: {clean(str(error))}", file=sys.stderr)
         return 1
     return 0

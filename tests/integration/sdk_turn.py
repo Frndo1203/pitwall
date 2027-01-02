@@ -11,7 +11,9 @@ import anthropic
 message = anthropic.Anthropic(max_retries=0).messages.create(
     model="claude-fake", max_tokens=16, messages=[{"role": "user", "content": "hello"}]
 )
-files = [path for root in ("/srv", "/opt/pitwall", "/tmp", "/build", "/run", "/home", "/root") for path in Path(root).rglob("*")]
+# Everything in the container but the system's own parts. The names of the whole disk, the text of our folders.
+names = [os.path.join(folder, name) for folder, folders, files in os.walk("/") for name in folders + files if not folder.startswith(("/proc", "/sys", "/dev"))]
+files = [path for root in ("/srv", "/opt/pitwall", "/tmp", "/home") for path in Path(root).rglob("*")]
 
 
 def can_write(path: str) -> bool:
@@ -28,7 +30,8 @@ print(
             "reply": message.content[0].text,
             "env": dict(os.environ),
             "srv": sorted(os.listdir("/srv")),
-            "files": [str(path) for path in files],
+            "names": [name for name in names if not name.startswith(("/usr/", "/opt/venv/", "/etc/", "/var/lib/"))],
+            "lab": [name for name in names if any(word in name for word in ("pitwall_lab", "catalog.yaml", "injector", "test_gate", "uv.lock"))],
             "text": "".join(path.read_text(errors="replace") for path in files if path.is_file() and os.access(path, os.R_OK)),
             "sockets": [path for path in ("/var/run/docker.sock", "/run/docker.sock") if os.path.exists(path)],
             "modules": {name: find_spec(name) is not None for name in ("pitwall", "pitwall_lab", "duckdb", "fastapi")},
