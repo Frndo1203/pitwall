@@ -60,7 +60,7 @@ prompt and evidence for both models. No run was cut or repeated.
 | | Haiku 5.5 | Sonnet 5.6 |
 |---|---|---|
 | Right (L1 and L2) | 10 of 15 | 15 of 15 |
-| Found the cause, by reading each answer | 15 of 15 | 15 of 15 |
+| Named the right cause and layer (two refused answers of Haiku checked by reading) | 15 of 15 | 15 of 15 |
 | Confidently wrong | 0 | 0 |
 | First answer accepted | 0 of 15 | 15 of 15 |
 | Cost of one turn | US$ 0.005 | US$ 0.077 |
