@@ -13,7 +13,7 @@ from pitwall.egress import Egress
 IMAGE = "pitwall-agent"
 ROOT = Path(__file__).parents[2]
 PLACEHOLDER = "no-key-here-squid-adds-it"  # the SDK does not start without one
-TURN_SECONDS = 600
+TURN_SECONDS = 1_200  # the 20 minutes of an incident, for the single agent that does all of it in one turn
 MAX_OUTPUT = 1_000_000  # bytes
 LIMITS = [*LOCKED, "--tmpfs=/tmp:size=64m", "--memory=1g", "--memory-swap=1g", "--cpus=2", "--pids-limit=128"]
 STATE = "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}"

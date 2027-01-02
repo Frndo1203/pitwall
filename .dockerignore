@@ -3,4 +3,5 @@
 !pyproject.toml
 !uv.lock
 !src/pitwall/**/*.py
+!src/pitwall/**/*.md
 !src/pitwall_lab/mock_api.py

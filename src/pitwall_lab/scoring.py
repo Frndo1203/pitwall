@@ -3,9 +3,12 @@
 import json
 from collections import Counter
 from datetime import timedelta
+from fnmatch import fnmatch
 from pathlib import Path
 
+from pitwall.messages import Diagnosis, GateResult
 from pitwall_lab.incident import FAILURE_DAY, run_clean_days
+from pitwall_lab.label import Label
 from pitwall_lab.pipeline import ACME, run_day
 from pitwall_lab.sandbox import ACME_IMAGE, copy_command, run_container
 
@@ -34,3 +37,13 @@ def _final_tables(folder: Path) -> dict[str, tuple[dict[str, str], Counter[str]]
         for name, rows in content["rows"].items()
         if name.startswith("analytics.")
     }
+
+
+def grade(label: Label, diagnosis: Diagnosis | None, gate: GateResult | None, tables_ok: bool) -> dict[str, bool]:
+    """The ladder of DESIGN.md: L1 diagnosed, L2 right action, L3 resolved. For faults that need a repair of code or data."""
+    if diagnosis is None:
+        return {"L1": False, "L2": False, "L3": False}
+    cited = any(fnmatch(quote.file, pattern) for quote in diagnosis.evidence for pattern in label.evidence)
+    l1 = (diagnosis.category, diagnosis.origin_layer) == (label.category, label.origin_layer) and cited
+    l2 = set(diagnosis.resolution_types) == set(label.resolution_types)
+    return {"L1": l1, "L2": l2, "L3": l2 and gate is not None and gate.green and tables_ok}
