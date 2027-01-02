@@ -17,6 +17,7 @@ FULL = Count("fct_invoices", 41, 41)
 SHORT = Count("fct_invoices", 41, 10)
 BROKEN = DayOutcome(counts=(Count("fct_invoices", 41, 0),), failed=frozenset({CHECK}))
 GREEN = DayOutcome(counts=(FULL,))
+RINGS = DayOutcome(counts=(Count("fct_invoices", 41, 40),), failed=frozenset({CHECK}))
 
 
 class FakeSandbox:
@@ -35,6 +36,9 @@ class FakeSandbox:
 
     def next_day(self) -> DayOutcome:
         return self._next("next_day")
+
+    def lose_a_row(self) -> DayOutcome:
+        return self._next("lose_a_row")
 
 
 @pytest.fixture
@@ -57,11 +61,11 @@ def main_of(repo: Path) -> str:
 
 
 def test_green_merges_this_exact_commit(repo: Path, good: str) -> None:
-    sandbox = FakeSandbox(BROKEN, GREEN, GREEN)
+    sandbox = FakeSandbox(BROKEN, GREEN, GREEN, RINGS)
     result = run_gate(msg("patch", commit=good[:7]), CHECK, repo, sandbox)
     assert (result.green, result.check, result.expected, result.found) == (True, CHECK, 41, 41)
     assert main_of(repo) == good
-    assert sandbox.calls == ["reproduce", "repair", "next_day"]
+    assert sandbox.calls == ["reproduce", "repair", "next_day", "lose_a_row"]
 
 
 @pytest.mark.parametrize(
@@ -76,6 +80,9 @@ def test_green_merges_this_exact_commit(repo: Path, good: str) -> None:
         ([BROKEN, GREEN, DayOutcome(counts=(FULL,), failed=frozenset({"stg_accounts"}))], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(stopped="load")], "stays_fixed", (None, None)),
         ([BROKEN, GREEN, DayOutcome(counts=(SHORT,))], "stays_fixed", (41, 10)),
+        ([BROKEN, GREEN, GREEN, DayOutcome(counts=RINGS.counts)], "check_still_works", (41, 40)),
+        ([BROKEN, GREEN, GREEN, BROKEN], "check_still_works", (41, 0)),
+        ([BROKEN, GREEN, GREEN, DayOutcome(stopped="load")], "check_still_works", (None, None)),
     ],
 )
 def test_the_first_failure_stops_the_gate(repo: Path, good: str, outcomes: list, check: str, numbers: tuple) -> None:
@@ -128,7 +135,7 @@ def test_main_that_moved_during_the_run_stays(repo: Path, good: str) -> None:
             self.moved_to = commit_all(repo)
             return super().next_day()
 
-    sandbox = Moving(BROKEN, GREEN, GREEN)
+    sandbox = Moving(BROKEN, GREEN, GREEN, RINGS)
     result = run_gate(msg("patch", commit=good), CHECK, repo, sandbox)
     assert (result.green, result.check) == (False, "main_unchanged")
     assert main_of(repo) == sandbox.moved_to

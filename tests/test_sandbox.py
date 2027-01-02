@@ -16,7 +16,8 @@ DAY, BEFORE = "2026-01-08", "2026-01-07"
 
 def invoice(number: int, day: str, **changes) -> dict:
     row = {"id": f"inv_{number}", "updated_at": f"{day}T09:00:00+00:00", "customer_id": "cus_1"}
-    return row | {"amount": 12900, "currency": "USD", "tax_amount": 1290} | changes
+    return row | {"amount": 12900, "currency": "USD", "tax_amount": 1290,
+                  "company_name": "Amber", "crm_account_id": "acc_1", "industry": "retail"} | changes  # fmt: skip
 
 
 def in_table(number: int, day: str, **changes) -> dict:
@@ -37,13 +38,28 @@ ROWS = [in_table(1, BEFORE), in_table(2, DAY), in_table(3, DAY)]
 RECEIVED = [{"source": s, "entity": e, "ds": d, "received": n} for s, e in ENTITIES for d, n in ((BEFORE, 1), (DAY, 2))]
 
 
-def wrong(source: Path, rows: list[dict] = ROWS, received: list[dict] = RECEIVED) -> list[Count]:
-    return [count for count in compare(rows, received, source, date.fromisoformat(DAY)) if count.expected != count.found]
+def tables(rows: list[dict] = ROWS, received: list[dict] = RECEIVED, **others: list[dict]) -> dict[str, list[dict]]:
+    """The source of the fixture sends the same rows for every entity, so every table is right with the same ones."""
+    final = {"fct_invoices": rows, "stg_invoices": ROWS, "stg_customers": ROWS, "stg_accounts": ROWS} | others
+    return {"raw._received": received} | {f"analytics.{name}": content for name, content in final.items()}
+
+
+def wrong(source: Path, *args, **others) -> list[Count]:
+    counts = compare(tables(*args, **others), source, date.fromisoformat(DAY))
+    return [count for count in counts if count.expected != count.found]
 
 
 def test_equal_tables_match_and_the_day_comes_first(source: Path) -> None:
     assert wrong(source) == []
-    assert compare(ROWS, RECEIVED, source, date.fromisoformat(DAY))[0] == Count(f"fct_invoices {DAY}", 2, 2)
+    assert compare(tables(), source, date.fromisoformat(DAY))[0] == Count(f"fct_invoices {DAY}", 2, 2)
+
+
+@pytest.mark.parametrize(
+    "table, field", [("stg_invoices", "amount"), ("stg_customers", "company_name"), ("stg_accounts", "industry")]
+)
+def test_the_other_tables_count_too(source: Path, table: str, field: str) -> None:
+    assert wrong(source, **{table: [*ROWS[:2], ROWS[2] | {field: "WRONG"}]}) == [Count(f"{table} {DAY}", 2, 1)]
+    assert wrong(source, **{table: [*ROWS, ROWS[2]]}) == [Count(f"{table} {DAY}", 2, 3)]
 
 
 @pytest.mark.parametrize(

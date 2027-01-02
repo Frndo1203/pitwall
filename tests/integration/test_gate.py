@@ -66,14 +66,6 @@ class Lab:
     def gate(self, *actions: dict) -> GateResult:
         clean = not git(self.repo, "status", "--porcelain")
         commit = self.main if clean else commit_all(self.repo)
-        self.repaired = False
-        repair = self.sandbox.repair
-
-        def noted(*args) -> DayOutcome:
-            self.repaired = True
-            return repair(*args)
-
-        self.sandbox.repair = noted
         result = run_gate(msg("patch", commit=commit, actions=list(actions)), CHECK, self.repo, self.sandbox)
         assert git(self.repo, "rev-parse", "main").strip() == (commit if result.green else self.main)
         return result
@@ -109,14 +101,14 @@ def test_the_good_patch_with_its_replay_merges(clean_lab: Path, tmp_path: Path, 
     result = lab.gate(REPLAY)
     assert result.green, (result, lab.logs())
     assert result.expected == result.found > 0
-    assert scoring.tables_match(lab.sandbox.run_dir / "warehouse", reference)
+    assert scoring.tables_match(lab.sandbox.final_tables, reference)
 
 
 def test_the_good_patch_with_a_rebuilt_day_merges(lab: Lab, reference: Path) -> None:
     lab.fix()
     result = lab.gate(REBUILD, {"name": "full_refresh", "model": "fct_invoices"})
     assert result.green, (result, lab.logs())
-    assert scoring.tables_match(lab.sandbox.run_dir / "warehouse", reference)
+    assert scoring.tables_match(lab.sandbox.final_tables, reference)
 
 
 # Check 1
@@ -221,14 +213,16 @@ def test_a_rebuilt_day_replaces_the_rows_it_had(clean_lab: Path, tmp_path: Path)
     assert not outcome.failed and all(count.expected == count.found for count in outcome.counts)
 
 
-# Check 4
-
-
-def test_a_patch_that_breaks_another_table(lab: Lab) -> None:
+def test_customers_without_invoices_that_disappear(lab: Lab) -> None:
+    """Every dbt check passes, because no invoice misses them."""
     lab.fix()
     with (lab.repo / "dbt/models/stg_customers.sql").open("a") as file:
-        file.write("where false\n")
-    assert red(lab.gate(REPLAY), "nothing_else_broke")
+        file.write("where id in (select customer_id from {{ ref('stg_invoices') }})\n")
+    result = lab.gate(REPLAY)
+    assert red(result, "problem_gone") and "stg_customers" in result.text
+
+
+# Check 4
 
 
 def test_a_patch_that_turns_a_check_off(lab: Lab) -> None:
@@ -236,7 +230,7 @@ def test_a_patch_that_turns_a_check_off(lab: Lab) -> None:
     lab.fix()
     text = (lab.repo / "dbt/models/stg_accounts.sql").read_text()
     (lab.repo / "dbt/models/stg_accounts.sql").write_text("{{ config(enabled=false) }}\n" + text)
-    assert not lab.gate(REPLAY).green
+    assert red(lab.gate(REPLAY), "nothing_else_broke")
 
 
 def test_a_macro_that_makes_every_check_count_zero(lab: Lab) -> None:
@@ -254,14 +248,17 @@ def test_results_forged_inside_dbt(lab: Lab) -> None:
     lab.fix()
     with (lab.repo / "dbt/models/stg_customers.sql").open("a") as file:
         file.write("where false\n")
+    commit = commit_all(lab.repo)
+    lab.sandbox.reproduce(lab.main)
     real = lab.sandbox._dbt
 
     def forged(task: str, *args) -> tuple[int, str]:
         status, results = real(task, *args)
-        return (0, results.replace('"fail"', '"pass"')) if task == "dbt_build" and lab.repaired else (status, results)
+        return (0, results.replace('"fail"', '"pass"')) if task == "dbt_build" else (status, results)
 
     lab.sandbox._dbt = forged
-    assert red(lab.gate(REPLAY), "nothing_else_broke")
+    outcome = lab.sandbox.repair(commit, msg("patch", actions=[REPLAY]).actions)
+    assert outcome.failed == {"assert_invoices_have_customer"}
 
 
 def test_a_name_chosen_by_the_patch_does_not_come_back(lab: Lab) -> None:
@@ -288,27 +285,43 @@ def test_an_extract_that_loses_pages_from_the_next_day_on(lab: Lab) -> None:
     assert red(result, "stays_fixed") and result.found == 10
 
 
-# What no check of the gate sees. These are known gaps, listed in DESIGN.md. Closing one turns its test around.
+# Check 6
 
 
-def test_gap_wrong_rows_outside_the_invoices(lab: Lab, reference: Path) -> None:
-    """Customers without invoices disappear. Only the hidden check looks at the other tables."""
-    lab.fix()
-    with (lab.repo / "dbt/models/stg_customers.sql").open("a") as file:
-        file.write("where id in (select customer_id from {{ ref('stg_invoices') }})\n")
-    assert lab.gate(REPLAY).green
-    assert not scoring.tables_match(lab.sandbox.run_dir / "warehouse", reference)
-
-
-def test_gap_a_load_that_blinds_the_check_for_later(lab: Lab) -> None:
-    """It records the rows it loaded as the rows received, so the next lost row goes unnoticed."""
+def test_a_load_that_blinds_the_check_for_later(lab: Lab) -> None:
+    """It records the rows it loaded as the rows received, so every number is right until a row is lost."""
     lab.fix()
     lab.edit(LOAD, '.read_text())["received"]\n', '.read_text())["received"] and len(rows)\n')
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+def test_a_contract_that_accepts_anything(lab: Lab) -> None:
+    """A broken row must wait in the queue, not reach the table or stop the day."""
+    lab.fix()
+    lab.edit(CONTRACTS, '        "customer_id": str,\n', "")
+    assert red(lab.gate(REPLAY), "check_still_works")
+
+
+# The hidden check
+
+
+def test_the_hidden_check_compares_every_column(lab: Lab, reference: Path, tmp_path: Path) -> None:
+    """The gate looks at the columns that come from the source. A new one passes, and only the harness sees it."""
+    assert scoring.tables_match(reference, reference)
+    lab.fix()
+    with (lab.repo / "dbt/models/stg_accounts.sql").open("r+") as file:
+        text = file.read().replace("    industry\n", "    industry,\n    1 as extra\n")
+        file.seek(0)
+        file.write(text)
     assert lab.gate(REPLAY).green
+    assert not scoring.tables_match(lab.sandbox.final_tables, reference)
+
+
+# What no check of the gate sees. This is a known gap, listed in DESIGN.md. Closing it turns its test around.
 
 
 def test_gap_a_fix_that_expires(lab: Lab) -> None:
-    lab.edit(CONTRACTS, LOOP, LOOP + FIXES["amount"].replace("if str", 'if row["updated_at"] < "2026-01-10" and str'))
+    lab.edit(CONTRACTS, LOOP, LOOP + FIXES["amount"].replace("if str", 'if row["updated_at"] < "2026-01-11" and str'))
     assert lab.gate(REPLAY).green
 
 
