@@ -82,3 +82,7 @@ things are true: the prompt has two holes, and the small model needs them closed
 What this does not say: all three incidents are one fault, and the easiest one. If we now improve the prompt until
 Haiku passes on these same 3, the number will look better than the model is. The held-out incidents stay unseen.
 
+After this measurement the shared prompt changed: it now has the two missing definitions. The numbers above belong to
+the old prompt. Why it changed, and the rule for measuring Haiku once more, are in DESIGN.md, "Does a team beat one
+agent?".
+

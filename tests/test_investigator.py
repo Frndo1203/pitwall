@@ -148,8 +148,8 @@ def test_text_in_the_thread_cannot_end_the_thread() -> None:
 
 def test_the_prompt_has_the_same_facts_as_the_rival_and_gives_nothing_away(folders: Path) -> None:
     prompt = prompt_of("investigator", 40, 1_140)
-    facts = [line for line in prompt_of("single", 40, 1_140).splitlines() if line.startswith("- ")][:10]
-    assert len(facts) == 10 and all(fact in prompt for fact in facts)
+    facts = [line for line in prompt_of("single", 40, 1_140).splitlines() if line.startswith("- ")][:11]
+    assert len(facts) == 11 and all(fact in prompt for fact in facts)
     seat = Investigator(folders)
     text = (prompt + json.dumps([tool.to_dict() for tool in seat.tools()])).lower().replace('"default"', "")
     words = ["fault", "inject", "planted", "synthetic", "label", "amount", "currency", "contracts.py"]

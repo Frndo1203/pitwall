@@ -152,9 +152,23 @@ def test_the_prompt_and_the_tools_give_nothing_away(workspace: Workspace) -> Non
     assert [word for word in words if word in text.lower()] == []
 
 
+@pytest.mark.parametrize("agent", ["investigator", "single"])
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "- Only the evidence files, saved when the task failed, count as evidence. A code file does not.",
+        "To replay the rows of a dead-letter queue is a `data_backfill`.",
+    ],
+    ids=["what counts as evidence", "a replay is a backfill"],
+)
+def test_every_agent_gets_the_two_definitions(agent: str, definition: str) -> None:
+    """Without them, a model lost answers in block 9 that were right otherwise."""
+    assert definition in " ".join(prompt_of(agent, 40, 1_140).split())
+
+
 def test_the_prompt_does_not_change_by_accident() -> None:
     """Runs compare only with runs of the same prompt. To change it is fine, but then say so in LEARNING.md."""
-    assert sha256(prompt_of("single", 40, 1_140).encode()).hexdigest()[:16] == "dff68a2102948b31"
+    assert sha256(prompt_of("single", 40, 1_140).encode()).hexdigest()[:16] == "e2dc805504de6953"
 
 
 # The Mac's side

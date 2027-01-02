@@ -3,6 +3,7 @@ How the pipeline works:
   in a dead-letter queue (DLQ).
 - `load` puts the day into the `raw` tables. dbt then builds `stg_*` and `fct_*`, and runs the checks.
 - The task or check that failed is where the problem was noticed. It may have begun there, or earlier.
+- Only the evidence files, saved when the task failed, count as evidence. A code file does not.
 - `ds` is the day of data that a run works on.
 - After a repair is accepted, the new code is in place, the repair actions run in order, and the tables of the day are
   built again. Nothing is asked from a source again unless an action does it. The actions are: `replay_dlq` checks the

@@ -632,6 +632,31 @@ The limit is a judgement, not a proof. An agent that is right 80% of the time st
 one that is right 95% of the time misses it in 1 of 25. And the three incidents are one fault. So 15 of 15 only says that
 there is no reason yet to pay more.
 
+**The second measurement of Haiku. Decided before the run**, on 2027-01-02. The first measurement is done: Haiku 5.5 got
+10 of 15 right, and Sonnet 5.6 got 15 of 15 (LEARNING.md, block 9). The recordings showed two holes in the prompt that
+all agents share:
+
+- It never said that only the evidence files count as evidence. 2 of the 5 misses cited a code file twice, and ended
+  without a valid answer.
+- It never said that replaying the dead-letter queue is a `data_backfill`. The other 3 asked for the replay in words,
+  and left `data_backfill` out.
+
+So the prompt now has one definition for each, and every arm gets them. The author chose to measure Haiku once more with
+this prompt, and accepted both outcomes before the run:
+
+- 15 runs of Haiku 5.5, 5 on each of the 3 training incidents. Only the Investigator, and one time only.
+- 13 or more right, and none confidently wrong: Haiku stays, for every arm.
+- Fewer than 13 right, or one confidently wrong: Sonnet 5.6 for every arm, the team and the single agent.
+- A bad result is never a reason to repeat. A run that fails because of us is done again and reported.
+
+*Right*, *confidently wrong* and "because of us" mean the same as in the first rule. That rule stays as it was written,
+and the first measurement is read with it. One step is different in the second: the result decides, and not "the author
+sees both results and decides".
+
+The number can look better than the model is. The incidents are the same three that showed the holes. And the sentence
+about the replay favors the fault that is measured, which is the risk in "The prompt can favor a fault", just below. So
+13 or more would say that Haiku is enough to go on with, and not how good it is on other faults.
+
 **The prompt can favor a fault.** The first prompt of the single agent explains the dead-letter queue, says that new
 code does not repair old data, and warns against inventing a value. All of it is true for the whole pipeline, but it fits
 `schema_mismatch_dlq` best. So a success on that fault may come from the prompt. Phase 3 checks, with the other faults,
