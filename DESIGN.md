@@ -782,7 +782,7 @@ Approved on 2027-01-01.
 | 4 | The single agent reads evidence and writes code | allow it only in the lab, as the rival |
 | 5 | If the team does not win | say so in the README and make one agent the default engine in the lab, with its security weakness stated |
 | 6 | LLM budget, and limits per incident | US$ 100 a month with a hard stop; US$ 0.50, 16 messages, 3 gate runs per incident; the Phase 4 experiment still needs its own yes |
-| 7 | LLM provider and model | a small Claude model, the same for every arm; confirm the price before block 8 |
+| 7 | LLM provider and model | Claude Haiku 5.5, the same for every arm, from block 9 on. Chosen on 2027-01-02, after Haiku 5.5 and Sonnet 5.6 both solved one training incident, at US$ 0.008 and US$ 0.086 |
 | 8 | BigQuery before Phase 7 | simulated errors in Phase 3; the free sandbox stays out for now |
 | 9 | Slack and GitHub in Phase 2 | personal free workspace and one app; private repo for pull requests |
 | 10 | What moves later | MCP servers to Phase 3, RAG and the judge to Phase 5 |
